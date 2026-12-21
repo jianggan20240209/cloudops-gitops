@@ -64,7 +64,7 @@ releaseRecords:
       key: token
   postgres:
     enabled: false
-    image: postgres:16-alpine
+    image: harbor-server.jianggan.cn/mirrored/postgres:16-alpine
     serviceName: cloudops-cicd-postgres
     database: cloudops_cicd
     username: cloudops_cicd
