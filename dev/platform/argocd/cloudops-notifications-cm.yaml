@@ -1,0 +1,95 @@
+# Argo CD Notifications → cloudops-notify
+#
+# 为什么绕一层 cloudops-notify 而不是直接配 Slack/钉钉：
+#   1. 平台已经有统一的去重、限流、发送历史（/api/v1/notify/history），
+#      再在 Argo 里配一份会形成两套配置、两套凭据。
+#   2. webhook token 只需要存在 cloudops-notify 一侧，Argo 这边只保存
+#      「发到哪个内部地址」，泄露面更小。
+#   3. 失败时能在平台「通知渠道」页面直接看到发不出去的原因。
+#
+# 订阅方式：在 Application 上加注解
+#   notifications.argoproj.io/subscribe.on-sync-failed.cloudops: ""
+#   notifications.argoproj.io/subscribe.on-health-degraded.cloudops: ""
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: argocd
+data:
+  # 内部 webhook 目标
+  service.webhook.cloudops: |
+    url: http://cloudops-notify.cloudops-dev.svc.cluster.local/api/v1/notify/send
+    headers:
+      - name: Content-Type
+        value: application/json
+
+  # 模板：把 Argo 的上下文压成平台能识别的 JSON
+  template.app-sync-status: |
+    webhook:
+      cloudops:
+        method: POST
+        body: |
+          {
+            "channel": "lab-webhook",
+            "level": "{{if eq .app.status.sync.status "Synced"}}info{{else}}warning{{end}}",
+            "title": "[Argo] {{.app.metadata.name}} {{.app.status.sync.status}}/{{.app.status.health.status}}",
+            "text": "应用 {{.app.metadata.name}} 同步状态={{.app.status.sync.status}} 健康={{.app.status.health.status}} 目标版本={{.app.status.sync.revision}}",
+            "dedupKey": "argo-{{.app.metadata.name}}-{{.app.status.sync.status}}-{{.app.status.health.status}}",
+            "extra": {
+              "app": "{{.app.metadata.name}}",
+              "namespace": "{{.app.spec.destination.namespace}}",
+              "revision": "{{.app.status.sync.revision}}"
+            }
+          }
+
+  template.app-sync-failed: |
+    webhook:
+      cloudops:
+        method: POST
+        body: |
+          {
+            "channel": "lab-webhook",
+            "level": "critical",
+            "title": "[Argo] {{.app.metadata.name}} 同步失败",
+            "text": "应用 {{.app.metadata.name}} 同步失败：{{.app.status.operationState.message}}",
+            "dedupKey": "argo-fail-{{.app.metadata.name}}",
+            "extra": {
+              "app": "{{.app.metadata.name}}",
+              "phase": "{{.app.status.operationState.phase}}"
+            }
+          }
+
+  template.app-health-degraded: |
+    webhook:
+      cloudops:
+        method: POST
+        body: |
+          {
+            "channel": "lab-webhook",
+            "level": "critical",
+            "title": "[Argo] {{.app.metadata.name}} 健康度 Degraded",
+            "text": "应用 {{.app.metadata.name}} 健康状态 Degraded，请检查 Pod 与事件。",
+            "dedupKey": "argo-degraded-{{.app.metadata.name}}",
+            "extra": {"app": "{{.app.metadata.name}}"}
+          }
+
+  # 触发器
+  trigger.on-sync-status-unknown: |
+    - when: app.status.sync.status == 'Unknown'
+      send: [app-sync-status]
+  trigger.on-sync-failed: |
+    - when: app.status.operationState.phase in ['Error', 'Failed']
+      send: [app-sync-failed]
+  trigger.on-health-degraded: |
+    - when: app.status.health.status == 'Degraded'
+      send: [app-health-degraded]
+  trigger.on-sync-succeeded: |
+    - when: app.status.operationState.phase in ['Succeeded'] && app.status.health.status == 'Healthy'
+      send: [app-sync-status]
+
+  # 默认订阅：所有 Application 都推同步失败与健康退化
+  defaultTriggers: |
+    - on-sync-failed
+    - on-health-degraded

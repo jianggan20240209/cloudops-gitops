@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-notify
   servicePort: 80
   ingressPath: /api/v1/notify
-  imageTag: main-2
+  imageTag: main-6
   replicas: 1
 
 service:

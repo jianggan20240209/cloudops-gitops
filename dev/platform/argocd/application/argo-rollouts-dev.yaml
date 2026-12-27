@@ -3,12 +3,20 @@ kind: Application
 metadata:
   name: argo-rollouts-dev
   namespace: argocd
+  annotations:
+    cloudops.jianggan.cn/adr: "I-12 vendored argo-rollouts manifests (no outbound git clone of upstream)"
 spec:
   project: dev-platform
   source:
-    repoURL: https://github.com/argoproj/argo-rollouts.git
-    targetRevision: v1.9.0
-    path: manifests/cluster-install
+    # I-12：原先是 git source → github.com/argoproj/argo-rollouts.git，
+    # repo-server 出网到 GitHub 时被 reset（clone 中断），表现为 ComparisonError/DeadlineExceeded。
+    # 现改为引用本仓库内置的 install.yaml（v1.9.0，控制器镜像已改写为 Harbor digest）。
+    repoURL: https://github.com/jianggan20240209/cloudops-gitops.git
+    targetRevision: main
+    path: dev/platform/rollouts/manifests
+    directory:
+      recurse: false
+      include: install.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: argo-rollouts

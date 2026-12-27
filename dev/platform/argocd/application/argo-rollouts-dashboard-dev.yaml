@@ -3,15 +3,19 @@ kind: Application
 metadata:
   name: argo-rollouts-dashboard-dev
   namespace: argocd
+  annotations:
+    cloudops.jianggan.cn/adr: "I-12 vendored argo-rollouts dashboard manifests (no outbound kustomize remote)"
 spec:
   project: dev-platform
   source:
-    repoURL: https://github.com/argoproj/argo-rollouts.git
-    targetRevision: v1.9.0
-    path: manifests/dashboard-install
-    kustomize:
-      images:
-        - quay.io/argoproj/kubectl-argo-rollouts:v1.9.0
+    # I-12：原 path=manifests/dashboard-install 是 kustomize 目录，需要上游仓库；
+    # 现改用同目录下已渲染好的 dashboard-install.yaml，镜像为 Harbor v1.9.0。
+    repoURL: https://github.com/jianggan20240209/cloudops-gitops.git
+    targetRevision: main
+    path: dev/platform/rollouts/manifests
+    directory:
+      recurse: false
+      include: dashboard-install.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: argo-rollouts

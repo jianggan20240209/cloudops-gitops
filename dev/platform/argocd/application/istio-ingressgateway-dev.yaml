@@ -3,15 +3,23 @@ kind: Application
 metadata:
   name: istio-ingressgateway-dev
   namespace: argocd
+  annotations:
+    cloudops.jianggan.cn/adr: "I-12 vendored istio charts (no outbound chart repo)"
 spec:
   project: dev-platform
   source:
-    repoURL: https://istio-release.storage.googleapis.com/charts
-    chart: gateway
-    targetRevision: 1.30.2
+    # I-12：改用仓库内置 chart（dev/platform/istio/charts/gateway）。
+    # 该 chart 的 Deployment 由 istiod 的 webhook 注入 sidecar，容器 image 是 "auto"，
+    # 因此这里不需要指定镜像；真正落地的镜像来自 global.hub/tag。
+    repoURL: https://github.com/jianggan20240209/cloudops-gitops.git
+    targetRevision: main
+    path: dev/platform/istio/charts/gateway
     helm:
       releaseName: istio-ingressgateway
       values: |
+        global:
+          hub: harbor-server.jianggan.cn/mirrored/release
+          tag: 1.30.2
         service:
           type: LoadBalancer
           ports:

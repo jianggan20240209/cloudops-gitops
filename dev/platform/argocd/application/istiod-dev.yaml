@@ -3,16 +3,22 @@ kind: Application
 metadata:
   name: istiod-dev
   namespace: argocd
+  annotations:
+    cloudops.jianggan.cn/adr: "I-12 vendored istio charts (no outbound chart repo)"
 spec:
   project: dev-platform
   source:
-    repoURL: https://istio-release.storage.googleapis.com/charts
-    chart: istiod
-    targetRevision: 1.30.2
+    # I-12：改用仓库内置 chart（dev/platform/istio/charts/istio-control/istio-discovery），
+    # global.hub/tag 显式指向 Harbor 的 mirrored/release，避免拉 registry.istio.io。
+    repoURL: https://github.com/jianggan20240209/cloudops-gitops.git
+    targetRevision: main
+    path: dev/platform/istio/charts/istio-control/istio-discovery
     helm:
       releaseName: istiod
       values: |
         global:
+          hub: harbor-server.jianggan.cn/mirrored/release
+          tag: 1.30.2
           proxy:
             resources:
               requests:
