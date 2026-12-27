@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-k8s-manager
   servicePort: 80
   ingressPath: /api/v1/k8s
-  imageTag: main-1
+  imageTag: main-2
   replicas: 1
 
 service:

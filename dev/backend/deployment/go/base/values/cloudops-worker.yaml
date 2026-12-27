@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-worker
   servicePort: 80
   ingressPath: /api/v1/worker
-  imageTag: main-1
+  imageTag: main-2
   replicas: 1
 
 service:

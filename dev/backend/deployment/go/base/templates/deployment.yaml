@@ -211,6 +211,11 @@ spec:
               cpu: 300m
               memory: 256Mi
 {{- if and .Values.auth .Values.auth.usersSecretName }}
+      # Secret 卷默认 root:root 0400，而容器是非 root（65532）运行，
+      # 不加 fsGroup 会 "permission denied"。fsGroup 让 kubelet 把卷属组改成该 gid
+      # 并补上组读权限，不需要把文件放开成 0644。
+      securityContext:
+        fsGroup: 65532
       volumes:
         - name: auth-users
           secret:
@@ -218,5 +223,5 @@ spec:
             items:
               - key: {{ .Values.auth.usersSecretKey | default "users" }}
                 path: users
-            defaultMode: 0400
+            defaultMode: 0440
 {{- end }}

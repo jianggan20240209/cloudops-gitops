@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-auth
   servicePort: 80
   ingressPath: /api/v1/auth
-  imageTag: main-1
+  imageTag: main-2
   replicas: 1
 
 service:
