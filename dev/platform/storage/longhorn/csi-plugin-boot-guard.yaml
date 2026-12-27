@@ -1,0 +1,138 @@
+# longhorn 冷启动加固：hostAliases 绕开 NodeLocal DNSCache
+#
+# ============================== 问题 ==============================
+# 集群重启后 `kubectl get pods -A` 显示 212 个 Pod 全部 Running，
+# 但其中 127 个的重启次数超过 3 次（最高 70 次）。Running 掩盖了故障。
+#
+# 崩溃只在重启后的 2~6 分钟窗口内发生，之后自动恢复，restartCount 永久累加。
+#
+# ============================== 根因（实测日志）==============================
+# longhorn-csi-plugin:
+#   Failed to initialize Longhorn API client
+#     Get "http://longhorn-backend:9500/v1":
+#     dial tcp: lookup longhorn-backend on 169.254.20.10:53: no such host. Retrying
+#   （每秒重试，18 秒后）
+#   level=fatal msg="Error starting CSI manager"
+#
+# longhorn-manager:
+#   dial tcp: lookup longhorn-admission-webhook.longhorn-system.svc
+#     on 169.254.20.10:53: no such host
+#   （重试 2 分钟后）
+#   level=fatal msg="Error starting webhooks"
+#
+# 169.254.20.10 = NodeLocal DNSCache 虚拟 IP。
+# 节点重启时该 DaemonSet 尚未就绪 → 容器内 DNS 全部失败 → 组件 fatal 退出。
+#
+# 级联效应：
+#   csi-plugin fatal → /csi/csi.sock 未创建
+#     → node-driver-registrar 30 秒超时 exit 1
+#     → csi-provisioner / attacher / resizer / snapshotter 同样超时退出
+#
+# ============================== 为什么用 hostAliases ==============================
+# hostAliases 由 kubelet 在容器启动前写入 /etc/hosts，**不经过 DNS**，
+# 因此不受 NodeLocal DNSCache 未就绪影响。
+#
+# 实测验证（把 dnsConfig 指向黑洞 192.0.2.1 模拟 DNS 全坏）：
+#   /etc/hosts: 10.68.234.55  longhorn-backend
+#   curl http://longhorn-backend:9500/v1 → http=200
+#   → hosts 优先于 DNS，DNS 全坏也能通
+#
+# ============================== 已实测排除的方案 ==============================
+# | 方案 | 结果 |
+# |---|---|
+# | 调 registrar --timeout | 无效，30s 是 gRPC 硬编码 |
+# | registrar 加 startupProbe | 拦不住 exit 1 |
+# | initContainer 等 socket 文件 | 死锁：kubelet 重建 Pod 时清空 socket-dir |
+# | initContainer 非 root 检查 | 卡死：/data/kubelet/plugins 是 0750 |
+# | 调 longhorn-manager csi 重试参数 | 无此参数（只有 4 个 flag）|
+# | 改 Longhorn Setting | 无相关项 |
+#
+# ============================== 施加方式 ==============================
+# 不在 GitOps 里声明 DaemonSet 本体，因为 longhorn-csi-plugin / longhorn-manager
+# 由 Longhorn operator 管理（label: longhorn.io/managed-by=longhorn-manager），
+# 声明整份 DaemonSet 会与 operator 的 reconcile 冲突。
+#
+# 所以采用「运维脚本 + 备份 + 幂等 patch」的方式，
+# 脚本会从集群实时读取 ClusterIP，避免硬编码。
+#
+#   ./harden-longhorn-csi.sh status    # 只读体检
+#   ./harden-longhorn-csi.sh apply     # 施加
+#   ./harden-longhorn-csi.sh verify    # 核对
+#   ./harden-longhorn-csi.sh rollback  # 撤销
+#
+# 本文件作为设计说明与 rationale 的落地载体，同时提供一份可读的期望状态。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: longhorn-coldboot-hardening
+  namespace: longhorn-system
+  labels:
+    app.kubernetes.io/part-of: longhorn
+    cloudops.jianggan.cn/component: coldboot-hardening
+  annotations:
+    cloudops.jianggan.cn/purpose: >-
+      longhorn 冷启动加固的设计说明与期望状态记录。
+      实际 patch 由 harden-longhorn-csi.sh 施加，避免与 longhorn operator 冲突。
+data:
+  README.md: |
+    # longhorn 冷启动加固
+
+    ## 症状
+    集群重启后所有 Pod 显示 Running，但 127 个 Pod 的 restartCount > 3
+    （最高 70 次），崩溃只发生在重启后 2~6 分钟窗口内。
+
+    ## 根因
+    NodeLocal DNSCache（169.254.20.10）在节点重启时未就绪，
+    导致 longhorn-csi-plugin / longhorn-manager 解析 Service 名失败后
+    直接 fatal 退出，进而 socket 未创建、CSI sidecar 集体超时退出。
+
+    ## 修复
+    给两个 DaemonSet 加 hostAliases，把 Service 名直接映射到 ClusterIP：
+      longhorn-csi-plugin:  longhorn-backend
+      longhorn-manager:     longhorn-backend, longhorn-admission-webhook
+
+    hostAliases 由 kubelet 写入 /etc/hosts，不经过 DNS。
+
+    ## 验证
+      ./harden-longhorn-csi.sh verify
+      # 期望：两个 DaemonSet 的 RESTARTS 全为 0，attached 卷 unhealthy=none
+
+      # 冷启动模拟（删 socket + 删 Pod）
+      # 期望：新 Pod 11 秒内三容器全就绪，restarts=0
+
+    ## 回滚
+      ./harden-longhorn-csi.sh rollback
+      备份在 /root/code/backup/ds-longhorn-*-<时间戳>.yaml
+
+  expected-hostaliases.yaml: |
+    # 期望状态（ClusterIP 以实际集群为准，脚本会自动读取）
+    longhorn-csi-plugin:
+      hostAliases:
+        - ip: <longhorn-backend ClusterIP>
+          hostnames: [longhorn-backend]
+    longhorn-manager:
+      hostAliases:
+        - ip: <longhorn-backend ClusterIP>
+          hostnames: [longhorn-backend]
+        - ip: <longhorn-admission-webhook ClusterIP>
+          hostnames: [longhorn-admission-webhook]
+
+  verification-checklist.md: |
+    # 加固验证清单
+
+    - [ ] `harden-longhorn-csi.sh status` 显示两个 DS 的 hostAliases 已就位
+    - [ ] csi-plugin 所有节点 RESTARTS = 0
+    - [ ] longhorn-manager 所有节点 RESTARTS = 0
+    - [ ] `kubectl get csidriver driver.longhorn.io` 存在
+    - [ ] attached 卷 unhealthy = none
+    - [ ] Pod 内 /etc/hosts 含 longhorn-backend 条目
+    - [ ] 冷启动模拟：删 socket 后重建 Pod 能零崩溃恢复
+
+    # 回归监控建议
+    下次集群重启后 10 分钟内执行：
+      kubectl get pods -A -o json | jq -r '
+        .items[] | select(.spec.nodeName|test("k8s-")) |
+        .metadata.namespace+"/"+.metadata.name as $n |
+        .status.containerStatuses[]? |
+        select(.restartCount > 0) | "\($n) restarts=\(.restartCount)"'
+    期望 longhorn 相关组件不出现。

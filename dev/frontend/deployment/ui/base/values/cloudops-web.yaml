@@ -5,7 +5,7 @@ base:
 app:
   serviceName: cloudops-web
   servicePort: 80
-  imageTag: main-11
+  imageTag: main-202612272300
   replicas: 2
 
 service:
