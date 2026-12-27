@@ -41,6 +41,15 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: istio-system
+  # istiod 运行时会把 ValidatingWebhookConfiguration 的 caBundle / failurePolicy
+  # 改成实际值（chart 只渲染 Ignore + 空 caBundle），属于 Istio 自身受控字段。
+  # 不忽略会永远 OutOfSync，且 Argo 每次 selfHeal 都会和 istiod 抢这两个字段。
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jsonPointers:
+        - /webhooks/0/clientConfig/caBundle
+        - /webhooks/0/failurePolicy
   syncPolicy:
     automated:
       prune: true

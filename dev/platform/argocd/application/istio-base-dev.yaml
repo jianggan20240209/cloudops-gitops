@@ -22,6 +22,14 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: istio-system
+  # 同 istiod-dev：base chart 渲染 failurePolicy=Ignore + 空 caBundle，
+  # 运行时被 istiod 改写为 Fail + 真实 caBundle，需忽略以免永久 OutOfSync。
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jsonPointers:
+        - /webhooks/0/clientConfig/caBundle
+        - /webhooks/0/failurePolicy
   syncPolicy:
     automated:
       prune: true
