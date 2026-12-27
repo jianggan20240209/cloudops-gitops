@@ -27,6 +27,15 @@ spec:
               limits:
                 cpu: 500m
                 memory: 512Mi
+        # chart 默认给 pilot 500m/2Gi 的 requests，比 limit 还大，apply 会被 API Server 拒绝。
+        # 这里显式对齐现网实跑值（requests 20m/128Mi，limits 300m/512Mi）。
+        resources:
+          requests:
+            cpu: 20m
+            memory: 128Mi
+          limits:
+            cpu: 300m
+            memory: 512Mi
         meshConfig:
           enablePrometheusMerge: true
   destination:
