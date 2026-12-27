@@ -1,0 +1,61 @@
+# cloudops-k8s-manager 的集群级只读权限
+#
+# 为什么单独放这里：dev-backend AppProject 的 clusterResourceWhitelist 只允许
+# Namespace，不允许创建 ClusterRole/ClusterRoleBinding（这是有意的限制，防止
+# 业务项目顺手提权）。所以集群级 RBAC 归 dev-platform 项目管理。
+#
+# 权限范围刻意做成只读：
+#   pods / nodes / workloads / events / services / metrics
+# 写操作（删 Pod、滚动重启、伸缩）在服务里还有 WRITE_ENABLED=false 的第二道闸，
+# 且即使打开也需要单独的 ClusterRole 授权。不要在这里放开写权限。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cloudops-k8s-manager-readonly
+  labels:
+    app.kubernetes.io/name: cloudops-k8s-manager
+    app.kubernetes.io/part-of: cloudops
+    app.kubernetes.io/managed-by: argocd
+rules:
+  - apiGroups: [""]
+    resources:
+      - nodes
+      - namespaces
+      - pods
+      - events
+      - services
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - statefulsets
+      - daemonsets
+      - replicasets
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources:
+      - jobs
+      - cronjobs
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources:
+      - nodes
+      - pods
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cloudops-k8s-manager-readonly
+  labels:
+    app.kubernetes.io/name: cloudops-k8s-manager
+    app.kubernetes.io/part-of: cloudops
+    app.kubernetes.io/managed-by: argocd
+subjects:
+  - kind: ServiceAccount
+    name: cloudops-k8s-manager
+    namespace: cloudops-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cloudops-k8s-manager-readonly
