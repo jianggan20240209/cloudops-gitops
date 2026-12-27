@@ -22,8 +22,11 @@ rules:
       - nodes
       - namespaces
       - pods
+      - pods/log
       - events
       - services
+      - configmaps
+      - persistentvolumeclaims
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
     resources:
@@ -36,6 +39,14 @@ rules:
     resources:
       - jobs
       - cronjobs
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources:
+      - ingresses
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources:
+      - horizontalpodautoscalers
     verbs: ["get", "list", "watch"]
   - apiGroups: ["metrics.k8s.io"]
     resources:

@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-gateway
   servicePort: 80
   ingressPath: /api
-  imageTag: main-8
+  imageTag: main-3
   replicas: 2
 
 service:
@@ -44,6 +44,9 @@ upstream:
   notify: http://cloudops-notify.cloudops-dev.svc.cluster.local
   worker: http://cloudops-worker.cloudops-dev.svc.cluster.local
   aiops: http://cloudops-aiops.cloudops-dev.svc.cluster.local
+  # 网关强制认证开关：打开后除白名单外的 /api/v1/* 必须带有效 Bearer token。
+  # 先保持 false，前端改造验证通过后再翻 true。
+  enforceAuth: false
 
 otel:
   enabled: true

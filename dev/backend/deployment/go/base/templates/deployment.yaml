@@ -117,6 +117,10 @@ spec:
             - name: AUTH_URL
               value: {{ .Values.upstream.auth | quote }}
 {{- end }}
+{{- if and .Values.upstream .Values.upstream.enforceAuth }}
+            - name: AUTH_ENFORCE
+              value: "true"
+{{- end }}
 {{- if and .Values.upstream .Values.upstream.k8sManager }}
             - name: K8S_MANAGER_URL
               value: {{ .Values.upstream.k8sManager | quote }}
