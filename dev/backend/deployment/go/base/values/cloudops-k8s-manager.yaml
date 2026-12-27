@@ -1,0 +1,66 @@
+base:
+  envName: dev
+  namespace: cloudops-dev
+
+app:
+  serviceName: cloudops-k8s-manager
+  servicePort: 80
+  ingressPath: /api/v1/k8s
+  imageTag: main-1
+  replicas: 1
+
+service:
+  targetPort: 8080
+  type: ClusterIP
+
+argocd:
+  enabled: false
+
+harbor:
+  enabled: false
+
+prometheus:
+  enabled: false
+
+alertmanager:
+  enabled: false
+
+victorialogs:
+  enabled: false
+
+# 需要读 ServiceAccount token 与集群 RBAC
+kubernetes:
+  enabled: true
+  serviceAccountName: cloudops-k8s-manager
+
+releaseRecords:
+  database:
+    enabled: false
+  writeAuth:
+    enabled: false
+  postgres:
+    enabled: false
+
+upstream:
+  enabled: false
+
+hpa:
+  enabled: false
+
+# 单副本 + 滚动重启会短暂中断，PDB 保证 minAvailable=0 时不阻塞；此处不建 PDB
+pdb:
+  enabled: false
+
+# 新服务统一走 cloudops-gateway 反代，不再各自暴露 Ingress（避免 5 条同域前缀规则互相打架）
+ingress:
+  enabled: false
+
+otel:
+  enabled: false
+
+# cloudops-k8s-manager 专属配置
+k8sManager:
+  # 写操作默认关闭。只有显式改为 "true" 才能删除 Pod / 重启 / 伸缩。
+  # 这是有意的安全默认值：平台先做「只读可观测」，写操作交给发布流水线。
+  writeEnabled: "false"
+  # 注意：这个 ClusterRole 只授予只读 + 受控写，见 templates/rbac-k8s-manager.yaml

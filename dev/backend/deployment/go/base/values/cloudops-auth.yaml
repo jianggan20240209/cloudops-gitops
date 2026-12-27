@@ -1,0 +1,68 @@
+base:
+  envName: dev
+  namespace: cloudops-dev
+
+app:
+  serviceName: cloudops-auth
+  servicePort: 80
+  ingressPath: /api/v1/auth
+  imageTag: main-1
+  replicas: 1
+
+service:
+  targetPort: 8080
+  type: ClusterIP
+
+argocd:
+  enabled: false
+
+harbor:
+  enabled: false
+
+prometheus:
+  enabled: false
+
+alertmanager:
+  enabled: false
+
+victorialogs:
+  enabled: false
+
+kubernetes:
+  enabled: false
+
+releaseRecords:
+  database:
+    enabled: false
+  writeAuth:
+    enabled: false
+  postgres:
+    enabled: false
+
+upstream:
+  enabled: false
+
+hpa:
+  enabled: false
+
+pdb:
+  enabled: false
+
+# 新服务统一走 cloudops-gateway 反代，不再各自暴露 Ingress（避免 5 条同域前缀规则互相打架）
+ingress:
+  enabled: false
+
+otel:
+  enabled: false
+
+# cloudops-auth 专属配置
+auth:
+  # AUTH_SECRET 用于 HMAC 签名，必须从 Secret 注入，绝不写进 values
+  secretName: cloudops-auth-secret
+  secretKey: secret
+  # token 有效期（小时）
+  tokenTTLHours: "12"
+  # 用户表：username:sha256hex:role:namespace1|namespace2
+  # 生产应改用 AUTH_USERS_FILE 挂载，避免明文进 ConfigMap
+  usersSecretName: cloudops-auth-users
+  usersSecretKey: users

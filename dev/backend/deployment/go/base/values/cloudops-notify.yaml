@@ -1,0 +1,66 @@
+base:
+  envName: dev
+  namespace: cloudops-dev
+
+app:
+  serviceName: cloudops-notify
+  servicePort: 80
+  ingressPath: /api/v1/notify
+  imageTag: main-1
+  replicas: 1
+
+service:
+  targetPort: 8080
+  type: ClusterIP
+
+argocd:
+  enabled: false
+
+harbor:
+  enabled: false
+
+prometheus:
+  enabled: false
+
+alertmanager:
+  enabled: false
+
+victorialogs:
+  enabled: false
+
+kubernetes:
+  enabled: false
+
+releaseRecords:
+  database:
+    enabled: false
+  writeAuth:
+    enabled: false
+  postgres:
+    enabled: false
+
+upstream:
+  enabled: false
+
+hpa:
+  enabled: false
+
+pdb:
+  enabled: false
+
+# 新服务统一走 cloudops-gateway 反代，不再各自暴露 Ingress（避免 5 条同域前缀规则互相打架）
+ingress:
+  enabled: false
+
+otel:
+  enabled: false
+
+# cloudops-notify 专属配置
+notify:
+  # 渠道定义放 Secret：里面是 webhook URL（钉钉/企微/Slack 的 URL 自带凭据，绝不能进 ConfigMap/仓库）
+  channelsSecretName: cloudops-notify-channels
+  channelsSecretKey: channels
+  # 去重窗口（秒）：同一条告警 15 分钟内只发一次
+  dedupTTLSeconds: "900"
+  # 每分钟最多发多少条，防止告警风暴打爆 IM
+  ratePerMinute: "30"

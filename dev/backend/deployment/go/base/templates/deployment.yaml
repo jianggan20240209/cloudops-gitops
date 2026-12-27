@@ -113,11 +113,63 @@ spec:
                   name: {{ .Values.releaseRecords.writeAuth.tokenSecret.name }}
                   key: {{ .Values.releaseRecords.writeAuth.tokenSecret.key }}
 {{- end }}
-{{- if and .Values.upstream .Values.upstream.enabled }}
-            - name: OBSERVE_BASE_URL
-              value: {{ .Values.upstream.observe | quote }}
-            - name: CICD_BASE_URL
-              value: {{ .Values.upstream.cicd | quote }}
+{{- if and .Values.upstream .Values.upstream.auth }}
+            - name: AUTH_URL
+              value: {{ .Values.upstream.auth | quote }}
+{{- end }}
+{{- if and .Values.upstream .Values.upstream.k8sManager }}
+            - name: K8S_MANAGER_URL
+              value: {{ .Values.upstream.k8sManager | quote }}
+{{- end }}
+{{- if and .Values.upstream .Values.upstream.notify }}
+            - name: NOTIFY_URL
+              value: {{ .Values.upstream.notify | quote }}
+{{- end }}
+{{- if and .Values.upstream .Values.upstream.worker }}
+            - name: WORKER_URL
+              value: {{ .Values.upstream.worker | quote }}
+{{- end }}
+{{- if and .Values.upstream .Values.upstream.aiops }}
+            - name: AIOPS_URL
+              value: {{ .Values.upstream.aiops | quote }}
+{{- end }}
+{{- if and .Values.auth .Values.auth.secretName }}
+            - name: AUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.secretName }}
+                  key: {{ .Values.auth.secretKey | default "secret" }}
+{{- end }}
+{{- if and .Values.auth .Values.auth.usersSecretName }}
+            - name: AUTH_USERS_FILE
+              value: /etc/cloudops-auth/users
+{{- end }}
+{{- if and .Values.auth .Values.auth.tokenTTLHours }}
+            - name: AUTH_TOKEN_TTL
+              value: {{ printf "%sh" .Values.auth.tokenTTLHours | quote }}
+{{- end }}
+{{- if and .Values.k8sManager .Values.k8sManager.writeEnabled }}
+            - name: WRITE_ENABLED
+              value: {{ .Values.k8sManager.writeEnabled | quote }}
+{{- end }}
+{{- if and .Values.notify .Values.notify.channelsSecretName }}
+            - name: NOTIFY_CHANNELS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.notify.channelsSecretName }}
+                  key: {{ .Values.notify.channelsSecretKey | default "channels" }}
+{{- end }}
+{{- if and .Values.notify .Values.notify.dedupTTLSeconds }}
+            - name: NOTIFY_DEDUP_TTL
+              value: {{ .Values.notify.dedupTTLSeconds | quote }}
+{{- end }}
+{{- if and .Values.notify .Values.notify.ratePerMinute }}
+            - name: NOTIFY_RATE_PER_MINUTE
+              value: {{ .Values.notify.ratePerMinute | quote }}
+{{- end }}
+{{- if and .Values.worker .Values.worker.concurrency }}
+            - name: WORKER_CONCURRENCY
+              value: {{ .Values.worker.concurrency | quote }}
 {{- end }}
 {{- if and .Values.otel .Values.otel.enabled }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -145,6 +197,12 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 20
+{{- if and .Values.auth .Values.auth.usersSecretName }}
+          volumeMounts:
+            - name: auth-users
+              mountPath: /etc/cloudops-auth
+              readOnly: true
+{{- end }}
           resources:
             requests:
               cpu: 50m
@@ -152,3 +210,13 @@ spec:
             limits:
               cpu: 300m
               memory: 256Mi
+{{- if and .Values.auth .Values.auth.usersSecretName }}
+      volumes:
+        - name: auth-users
+          secret:
+            secretName: {{ .Values.auth.usersSecretName }}
+            items:
+              - key: {{ .Values.auth.usersSecretKey | default "users" }}
+                path: users
+            defaultMode: 0400
+{{- end }}

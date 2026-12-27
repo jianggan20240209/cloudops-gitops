@@ -34,6 +34,17 @@ prometheus:
   enabled: false
   server: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
 
+upstream:
+  enabled: true
+  observe: http://cloudops-observe.cloudops-dev.svc.cluster.local
+  cicd: http://cloudops-cicd.cloudops-dev.svc.cluster.local
+  # 网关反代目标：路径前缀 → 后端 Service
+  auth: http://cloudops-auth.cloudops-dev.svc.cluster.local
+  k8sManager: http://cloudops-k8s-manager.cloudops-dev.svc.cluster.local
+  notify: http://cloudops-notify.cloudops-dev.svc.cluster.local
+  worker: http://cloudops-worker.cloudops-dev.svc.cluster.local
+  aiops: http://cloudops-aiops.cloudops-dev.svc.cluster.local
+
 otel:
   enabled: true
   endpoint: http://otel-collector.tracing.svc.cluster.local:4318

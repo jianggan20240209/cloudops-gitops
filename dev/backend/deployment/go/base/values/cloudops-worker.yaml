@@ -1,0 +1,61 @@
+base:
+  envName: dev
+  namespace: cloudops-dev
+
+app:
+  serviceName: cloudops-worker
+  servicePort: 80
+  ingressPath: /api/v1/worker
+  imageTag: main-1
+  replicas: 1
+
+service:
+  targetPort: 8080
+  type: ClusterIP
+
+argocd:
+  enabled: false
+
+harbor:
+  enabled: false
+
+prometheus:
+  enabled: false
+
+alertmanager:
+  enabled: false
+
+victorialogs:
+  enabled: false
+
+kubernetes:
+  enabled: false
+
+releaseRecords:
+  database:
+    enabled: false
+  writeAuth:
+    enabled: false
+  postgres:
+    enabled: false
+
+upstream:
+  enabled: false
+
+hpa:
+  enabled: false
+
+pdb:
+  enabled: false
+
+# 新服务统一走 cloudops-gateway 反代，不再各自暴露 Ingress（避免 5 条同域前缀规则互相打架）
+ingress:
+  enabled: false
+
+otel:
+  enabled: false
+
+# cloudops-worker 专属配置
+worker:
+  # 并发执行上限。单副本时 4 足够；任务体内会打 HTTP，别开太大
+  concurrency: "4"
