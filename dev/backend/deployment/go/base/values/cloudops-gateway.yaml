@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-gateway
   servicePort: 80
   ingressPath: /api
-  imageTag: main-3
+  imageTag: main-202612272125
   replicas: 2
 
 service:

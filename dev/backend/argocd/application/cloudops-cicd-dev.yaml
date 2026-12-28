@@ -12,10 +12,6 @@ spec:
     helm:
       valueFiles:
         - values/cloudops-cicd.yaml
-      parameters:
-        - name: app.imageTag
-          value: main-1
-          forceString: true
   destination:
     server: https://kubernetes.default.svc
     namespace: cloudops-dev

@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-cicd
   servicePort: 80
   ingressPath: /api/v1/cicd
-  imageTag: main-1
+  imageTag: main-202612272125
   replicas: 2
 
 service:

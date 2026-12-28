@@ -19,6 +19,13 @@ controller:
   servicePort: 8080
 
   # JVM 出站代理（明文 *；nonProxyHosts 含代理 IP 避免回环）
+  #
+  # ⚠️ 关键：http.nonProxyHosts 必须显式包含 kubernetes.default / kubernetes.default.svc。
+  #    Kubernetes 插件用它去 watch agent Pod 的 WebSocket；一旦被 JVM 判为「需要走代理」，
+  #    就会拿外部 tinyproxy 去 CONNECT 集群内 apiserver（10.68.0.1，代理不可达），
+  #    报 `Failed to authenticate with proxy` / `Kubernetes returned unhandled HTTP code 0`，
+  #    表现为 agent Pod 永远不创建、构建卡在 "Waiting for next available executor"。
+  #    注意 Java 的 nonProxyHosts 只支持 * 通配，不支持 CIDR：写 10.* 才生效，写 10.68.0.0/16 无效。
   javaOpts: >-
     -Dhttp.proxyHost=8.222.223.161
     -Dhttp.proxyPort=32001
@@ -28,7 +35,7 @@ controller:
     -Dhttps.proxyPort=32001
     -Dhttps.proxyUser=vv-ai
     -Dhttps.proxyPassword=w16y*3w2g862
-    -Dhttp.nonProxyHosts=localhost|127.*|192.168.*|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|*.svc|*.cluster.local|*.jianggan.cn|8.222.223.161
+    -Dhttp.nonProxyHosts=localhost|127.*|192.168.*|10.*|172.16.*|172.17.*|172.18.*|172.19.*|172.20.*|172.21.*|172.22.*|172.23.*|172.24.*|172.25.*|172.26.*|172.27.*|172.28.*|172.29.*|172.30.*|172.31.*|*.svc|*.cluster.local|kubernetes.default|kubernetes.default.svc|*.jianggan.cn|8.222.223.161
 
   containerEnv:
     - name: HTTP_PROXY
@@ -40,9 +47,9 @@ controller:
     - name: https_proxy
       value: "http://vv-ai:w16y%2A3w2g862@8.222.223.161:32001"
     - name: NO_PROXY
-      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
+      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,kubernetes.default,kubernetes.default.svc,10.68.0.0/16,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
     - name: no_proxy
-      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
+      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,kubernetes.default,kubernetes.default.svc,10.68.0.0/16,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
     # Git 2.35+：控制器 SCM 拉 Jenkinsfile 时 git fetch 读取 GIT_CONFIG_*
     - name: GIT_CONFIG_COUNT
       value: "5"
@@ -97,9 +104,9 @@ controller:
     - name: https_proxy
       value: "http://vv-ai:w16y%2A3w2g862@8.222.223.161:32001"
     - name: NO_PROXY
-      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
+      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,kubernetes.default,kubernetes.default.svc,10.68.0.0/16,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
     - name: no_proxy
-      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
+      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,kubernetes.default,kubernetes.default.svc,10.68.0.0/16,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
 
   # Jenkins UI HTTP Proxy（SCM 拉 Jenkinsfile）
   JCasC:
@@ -112,7 +119,7 @@ controller:
             port: 32001
             userName: "vv-ai"
             secretPassword: "w16y*3w2g862"
-            noProxyHost: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
+            noProxyHost: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,kubernetes.default,kubernetes.default.svc,10.68.0.0/16,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
             testUrl: "https://github.com"
 
   # JCasC sidecar 默认拉 docker.io/kiwigrid/k8s-sidecar，集群无法访问 Docker Hub 时禁用
@@ -174,6 +181,6 @@ agent:
     - name: https_proxy
       value: "http://vv-ai:w16y%2A3w2g862@8.222.223.161:32001"
     - name: NO_PROXY
-      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
+      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,kubernetes.default,kubernetes.default.svc,10.68.0.0/16,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
     - name: no_proxy
-      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"
+      value: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,.svc,.cluster.local,kubernetes.default,kubernetes.default.svc,10.68.0.0/16,.jianggan.cn,harbor-server.jianggan.cn,jenkins.jianggan.cn,argocd.jianggan.cn,demo.jianggan.cn,docker.m.daocloud.io,daocloud.io,8.222.223.161,192.168.1.50,192.168.1.200"

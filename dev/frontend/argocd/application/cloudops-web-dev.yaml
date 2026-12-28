@@ -12,10 +12,6 @@ spec:
     helm:
       valueFiles:
         - values/cloudops-web.yaml
-      parameters:
-        - name: app.imageTag
-          value: main-7
-          forceString: true
   destination:
     server: https://kubernetes.default.svc
     namespace: cloudops-dev
