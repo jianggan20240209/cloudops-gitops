@@ -1,0 +1,125 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cloudops-volume-mount-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: cloudops
+    cloudops.jianggan.cn/category: storage
+  annotations:
+    cloudops.jianggan.cn/purpose: |
+      Grafana PVC 在 2026-12-28 出现 XFS log corruption 导致 FailedMount，
+      由 longhorn 重试后自愈（node-06 dmesg: "Starting recovery (logdev: internal)"）。
+      FailedMount 是 Event 而非 metric，Prometheus 抓不到 Event，
+      故用「卷健康度 + Pod 卡在创建 + 卷统计缺失」三个可观测信号组合覆盖。
+spec:
+  groups:
+  - name: cloudops.volume.mount
+    rules:
+    # ── 1) Longhorn 卷非 healthy（degraded / faulted）──
+    # FailedMount 的上游根因信号。XFS 损坏时卷会先 degraded/faulted。
+    - alert: CloudOpsLonghornVolumeUnhealthy
+      expr: |
+        longhorn_volume_robustness{state="healthy"} == 0
+        and on(volume)
+        longhorn_volume_state{state="attached"} == 1
+      for: 5m
+      labels:
+        severity: P1
+        priority: P1
+      annotations:
+        summary: "Longhorn 卷 {{ $labels.volume }}（PVC {{ $labels.pvc }}）健康度非 healthy"
+        description: |
+          卷 {{ $labels.volume }} 在 {{ $labels.pvc_namespace }}/{{ $labels.pvc }} 上
+          robustness 不是 healthy。已挂载的卷处于此状态时，Pod 随时可能因 I/O 失败而崩溃，
+          底层文件系统（XFS/ext4）可能已损坏。
+          排查：kubectl -n longhorn-system get volumes.longhorn.io <volume>
+               到宿主机 dmesg 查 XFS/ext4 报错
+
+    # ── 2) Longhorn 卷 faulted ──
+    - alert: CloudOpsLonghornVolumeFaulted
+      expr: longhorn_volume_robustness{state="faulted"} == 1
+      for: 2m
+      labels:
+        severity: P0
+        priority: P0
+      annotations:
+        summary: "Longhorn 卷 {{ $labels.volume }} 已 faulted"
+        description: |
+          卷 {{ $labels.volume }}（PVC {{ $labels.pvc_namespace }}/{{ $labels.pvc }}）
+          处于 faulted，数据已不可读写。立即检查副本与文件系统完整性。
+
+    # ── 3) Pod 卡在 ContainerCreating 超 15 分钟 ──
+    # 卷挂载失败时 Pod 会一直停在 ContainerCreating，这是 FailedMount 最直接的外部表现。
+    - alert: CloudOpsPodStuckContainerCreating
+      expr: |
+        kube_pod_container_status_waiting_reason{reason="ContainerCreating"} == 1
+      for: 15m
+      labels:
+        severity: P1
+        priority: P1
+      annotations:
+        summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} 卡在 ContainerCreating 超 15 分钟"
+        description: |
+          Pod {{ $labels.namespace }}/{{ $labels.pod }} 的容器 {{ $labels.container }}
+          持续处于 ContainerCreating。常见原因：PVC 挂载失败（FailedMount）、
+          镜像拉取失败、Secret/ConfigMap 缺失。
+          排查：kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}
+
+    # ── 4) 关键 PVC 长时间非 Bound ──
+    - alert: CloudOpsPVCPending
+      expr: |
+        kube_persistentvolumeclaim_status_phase{phase="Pending"} == 1
+        and on(namespace, persistentvolumeclaim)
+        kube_persistentvolumeclaim_info
+      for: 15m
+      labels:
+        severity: P2
+        priority: P2
+      annotations:
+        summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} 处于 Pending 超 15 分钟"
+        description: |
+          PVC 未能绑定到 PV。若该 PVC 已被 Pod 引用，Pod 将无法启动。
+
+    # ── 5) 被 Pod 引用的 PVC 读不到 kubelet 卷统计 ──
+    # ⚠️ 2026-12-28 修正：初版只比对 Bound 与 kubelet_volume_stats_used_bytes，
+    #    会把「已 Bound 但无 Pod 使用」的 PVC 误判为异常。
+    #    实测踩到：storage-test/longhorn-backup-test-pvc（D-13 演练证据，无 Pod 引用）
+    #    被误报为 pending。必须限制为「被 Pod 实际引用」的 PVC ——
+    #    只有被挂载时 kubelet 才会为该卷上报统计。
+    - alert: CloudOpsVolumeStatsMissing
+      expr: |
+        (
+          kube_persistentvolumeclaim_status_phase{phase="Bound"} == 1
+          and on(namespace, persistentvolumeclaim)
+          kube_pod_spec_volumes_persistentvolumeclaims_info
+        )
+        unless on(persistentvolumeclaim)
+        kubelet_volume_stats_used_bytes
+      for: 20m
+      labels:
+        severity: P2
+        priority: P2
+      annotations:
+        summary: "PVC {{ $labels.persistentvolumeclaim }} 被 Pod 引用且已 Bound，但 kubelet 无卷统计"
+        description: |
+          Pod {{ $labels.namespace }}/{{ $labels.pod }} 引用的 PVC
+          {{ $labels.persistentvolumeclaim }} 显示已绑定，但 kubelet 没有上报该卷统计。
+          通常意味着卷实际未成功挂载到节点，或 kubelet 卷管理器异常。
+          这可能正是 FailedMount 的前兆。
+
+    # ── 6) Grafana 无可用副本 ──
+    - alert: CloudOpsGrafanaUnavailable
+      expr: |
+        kube_deployment_status_replicas_available{namespace="monitoring", deployment="kube-prometheus-stack-grafana"} < 1
+      for: 10m
+      labels:
+        severity: P1
+        priority: P1
+      annotations:
+        summary: "Grafana 无可用副本"
+        description: |
+          monitoring/kube-prometheus-stack-grafana 可用副本数 < 1。
+          2026-12-28 曾因 PVC 的 XFS log 损坏导致 Init 阶段 FailedMount。
+          排查：kubectl -n monitoring describe pod -l app.kubernetes.io/name=grafana
