@@ -1,6 +1,6 @@
 # PVE CPU 直通改造进度
 
-- 日期：2026-12-30 21:40 ~ 23:05
+- 日期：2026-12-30 21:40 ~ 2027-01-01 15:40
 - 环境：PVE 9.2.3（`192.168.1.100`），物理 CPU `Intel Xeon E5-2673 v4`，80 逻辑核
 - 目标：把 10 台 K8s VM 的 CPU 从默认 `kvm64` 改为 `host` 模型
 
@@ -12,7 +12,7 @@
 | 指令集 | 仅基础 x86_64 | `aes` `avx2` `bmi2` `fma` `rdrand` `rdseed` 等全部继承 |
 | vCPU 数量 | 8 / 26 / 30 / 32 | 不变 |
 
-## 总体进度：7/10 完成
+## 总体进度：10/10 全部完成 ✅
 
 | VM | 节点 | 核数 | CPU 型号 | 状态 | 完成时间 |
 |---|---|---|---|---|---|
@@ -23,9 +23,9 @@
 | 115 | k8s-compute-node-05 | 26 | Xeon E5-2673 v4 | Ready | 22:14 |
 | 116 | k8s-compute-node-06 | 30 | Xeon E5-2673 v4 | Ready | 22:44 |
 | 117 | k8s-compute-node-07 | 30 | Xeon E5-2673 v4 | Ready | 22:48 |
-| 111 | k8s-storage-node-01 | 32 | Common KVM processor | **待改造** | — |
-| 112 | k8s-storage-node-02 | 32 | Common KVM processor | **待改造** | — |
-| 113 | k8s-storage-node-03 | 32 | Common KVM processor | **待改造** | — |
+| 111 | k8s-storage-node-01 | 32 | Xeon E5-2673 v4 | Ready | 2026-12-30 23:40 |
+| 112 | k8s-storage-node-02 | 32 | Xeon E5-2673 v4 | Ready | 2026-12-30 23:40 |
+| 113 | k8s-storage-node-03 | 32 | Xeon E5-2673 v4 | Ready | 2026-12-30 23:40 |
 
 ## 标准操作流程（每台）
 
@@ -187,7 +187,7 @@ qm set <vmid> --delete cpu
 配置备份在 PVE 主机 `/root/pve-backup/vm-<id>-20261230.conf`。
 etcd 快照在 `192.168.1.102:/root/etcd-backup/pre-cpu-change.db`（88MB）。
 
-## 验证结果（7 台改造后）
+## 验证结果（10 台全部改造后）
 
 ```
 === CPU 型号 ===
@@ -198,12 +198,12 @@ etcd 快照在 `192.168.1.102:/root/etcd-backup/pre-cpu-change.db`（88MB）。
   192.168.1.115    Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz  (26 核)
   192.168.1.116    Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz  (30 核)
   192.168.1.117    Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz  (30 核)
-  192.168.1.111    Common KVM processor  (待改造)
-  192.168.1.112    Common KVM processor  (待改造)
-  192.168.1.113    Common KVM processor  (待改造)
+  192.168.1.111    Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz  (32 核)
+  192.168.1.112    Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz  (32 核)
+  192.168.1.113    Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz  (32 核)
 
 === 指令集 ===
-  7 台均为: aes avx2 bmi2
+  10 台均为: aes avx2 bmi2
 
 === 节点 ===
   10 台全部 Ready
@@ -218,28 +218,45 @@ etcd 快照在 `192.168.1.102:/root/etcd-backup/pre-cpu-change.db`（88MB）。
   无 degraded 卷，无副本重建
 ```
 
-## 后续计划：3 台 storage（高危）
+## storage 节点改造完成（2026-12-30 23:40）
 
-storage 节点承载全部 Longhorn 副本，**必须逐台改 + 每台之间确认卷健康**。
+3 台 storage 利用「全集群关机窗口」一次性完成，避开了原计划中「逐台改 + 等副本重建」的高风险路径。
+
+关机顺序（确保 Longhorn 正常 detach、etcd 活到最后）：
 
 ```bash
-# 改每台前
-kubectl -n longhorn-system get volumes.longhorn.io \
-  -o jsonpath='{range .items[*]}{.status.robustness}{"\n"}{end}' | sort | uniq -c
-# 期望：全部 healthy（detached 的可以是 unknown）
+# compute 先关
+for id in 114 115 116 117; do qm shutdown $id --timeout 180; done
+# storage 其次
+for id in 111 112 113; do qm shutdown $id --timeout 240; done
+# master 最后，倒序
+for id in 103 102 101; do qm shutdown $id --timeout 180; done
 
-# 关一台前先确认副本还能凑够 quorum（单卷 3 副本，关 1 台仍可用）
-# 改完开机后等 Longhorn 副本 rebuild 完成（robustness 回到 healthy）再动下一台
-# 每台间隔 ≥ 180s，不要连续快速操作
-
-qm shutdown 111 --timeout 240 && qm set 111 --cpu host && qm start 111
-# 等待 Node Ready + 所有卷 healthy（可能要几分钟重建）
-qm shutdown 112 --timeout 240 && qm set 112 --cpu host && qm start 112
-# 同样验证
-qm shutdown 113 --timeout 240 && qm set 113 --cpu host && qm start 113
+# 确认全部 stopped 后改 CPU
+for id in 111 112 113; do qm set $id --cpu host; done
 ```
 
-风险点：
-- 若某卷恰好只有 2 个健康副本（degraded），关机可能触发只读
-- Longhorn 副本 rebuild 期间 IO 压力大，避免同时改两台
-- 建议在**业务低峰期**做，且先手动触发一次 Longhorn 快照备份
+已固化为脚本 `/root/pve-shutdown-maintenance.sh`，详见
+[`pve-shutdown-autorecovery-kyverno-deadlock.md`](./pve-shutdown-autorecovery-kyverno-deadlock.md)。
+
+## 开机自恢复配置（2027-01-01 补充）
+
+```bash
+# 启动顺序：分 3 批并行启动
+for id in 101 102 103; do qm set $id --startup order=1,up=30; done
+for id in 111 112 113; do qm set $id --startup order=2,up=30; done
+for id in 114 115 116 117; do qm set $id --startup order=3,up=30; done
+
+# 开机延迟缓冲
+pvesh set /nodes/jiang-server/config --startall-onboot-delay 30
+```
+
+## 最终状态（2027-01-01 验证）
+
+| 项目 | 结果 |
+|---|---|
+| CPU 直通 | **10/10** 全部 `cpu: host`，Xeon E5-2673 v4，指令集齐全 |
+| 节点 | 10 台全部 Ready |
+| 异常 Pod | 0 |
+| Longhorn | 8 attached/healthy，无 degraded |
+| Argo CD | 21/21 Synced + Healthy |
