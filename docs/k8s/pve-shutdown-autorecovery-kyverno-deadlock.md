@@ -95,7 +95,7 @@ bash /root/pve-shutdown-maintenance.sh --dry-run
 
 日志：`/root/maintenance-<时间戳>.log`
 
-**CPU 直通是持久化配置**（写在 `/etc/pve/qemu-server/<id>.conf` 的 `cpu: host`），改一次永久生效，日常关机用 `--shutdown-only` 即可，不需要重复设置。
+**CPU 直通是持久化配置**（写在 `/etc/pve/qemu-server/<id>.conf` 的 `cpu: host`），改一次永久生效，日常关机用 `--no-poweroff` 即可，不需要重复设置。
 
 ## 四、本次故障：Kyverno webhook 死锁
 
