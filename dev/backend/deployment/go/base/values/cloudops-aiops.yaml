@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-aiops
   servicePort: 80
   ingressPath: /api/v1/aiops
-  imageTag: main-4
+  imageTag: main-5
   replicas: 1
 
 service:
