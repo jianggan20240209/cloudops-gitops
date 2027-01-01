@@ -46,6 +46,14 @@ spec:
           limits:
             cpu: 300m
             memory: 512Mi
+        pilot:
+          # A-15：启用 CNI 模式。cloudops-dev 强制 PSA baseline，
+          # 默认的 istio-init 特权容器（NET_ADMIN/NET_RAW）会被 API Server 拒绝。
+          # 开启后注入器改注入 istio-validation（非特权），由 istio-cni-node
+          # 在节点侧完成 iptables 重定向，命名空间即可保持 baseline。
+          cni:
+            enabled: true
+            provider: default
         meshConfig:
           enablePrometheusMerge: true
   destination:

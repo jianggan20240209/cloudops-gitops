@@ -1,0 +1,57 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istio-cni-dev
+  namespace: argocd
+  annotations:
+    cloudops.jianggan.cn/adr: "I-12 vendored istio charts; A-15 PSA baseline 需 CNI 模式绕开特权 init"
+spec:
+  project: dev-platform
+  source:
+    # 背景：cloudops-dev 强制 pod-security.kubernetes.io/enforce=baseline，
+    # 而 Istio 默认注入的 istio-init 容器需要 NET_ADMIN/NET_RAW，被 PSA 直接拒绝：
+    #   pods "xxx" is forbidden: violates PodSecurity "baseline:latest":
+    #   non-default capabilities (container "istio-init" must not include "NET_ADMIN", "NET_RAW")
+    # 直接开注入会导致全部 Pod 创建失败、服务中断。
+    #
+    # 解法：改用 istio-cni 插件做流量重定向。injection-template.yaml 中
+    #   - 第 82-85 行：pilot.cni.enabled=true 时注入 istio-validation 而非 istio-init
+    #   - 第 160-168 行：cni 模式下不再 add NET_ADMIN/NET_RAW，且 runAsNonRoot=true
+    # 因此命名空间可保持 baseline（甚至后续可升 restricted）。
+    #
+    # chart 从 istio 1.30.2 源码 vendored 进本仓库（与 base / istio-discovery 同一约定），
+    # 规避外网 chart repo 不可达（I-12）。镜像 install-cni:1.30.2 已同步至 Harbor
+    # mirrored/release，节点侧已验证可拉取。
+    repoURL: https://github.com/jianggan20240209/cloudops-gitops.git
+    targetRevision: main
+    path: dev/platform/istio/charts/istio-cni
+    helm:
+      releaseName: istio-cni
+      values: |
+        global:
+          hub: harbor-server.jianggan.cn/mirrored/release
+          tag: 1.30.2
+        # 节点上已有主 CNI（Calico/Canal），istio-cni 以 chained 模式
+        # 向既有 *.conflist 追加配置，不接管 primary CNI。
+        # chained: true 即 chart 默认值，无需显式覆盖。
+        #
+        # DaemonSet 自身资源：每节点常驻 1 个 Pod。
+        # install-cni 仅做节点级配置写入 + repair 巡检，实测 idle 约 20m CPU / 40Mi 内存，
+        # 这里给 64Mi/128Mi 留出余量。
+        resources:
+          requests:
+            cpu: 20m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: istio-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
