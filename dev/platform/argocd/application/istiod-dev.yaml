@@ -46,14 +46,11 @@ spec:
           limits:
             cpu: 300m
             memory: 512Mi
-        pilot:
-          # A-15：启用 CNI 模式。cloudops-dev 强制 PSA baseline，
-          # 默认的 istio-init 特权容器（NET_ADMIN/NET_RAW）会被 API Server 拒绝。
-          # 开启后注入器改注入 istio-validation（非特权），由 istio-cni-node
-          # 在节点侧完成 iptables 重定向，命名空间即可保持 baseline。
-          cni:
-            enabled: true
-            provider: default
+        # CNI 模式已撤回（2027-01-01）：与 Cilium 1.17.4 的 chained 共存问题尚未
+        # 解决。若在节点上不存在 istio-cni 的情况下开启 cni 模式，注入出的 Pod
+        # 会缺少 iptables 重定向、直接丢失网络，风险高于收益。
+        # 因此在 ADR 结论落地前保持默认（不经 CNI）。
+        # 注意：这意味着 PSA baseline 命名空间仍无法注入 —— 详见 ADR。
         meshConfig:
           enablePrometheusMerge: true
   destination:

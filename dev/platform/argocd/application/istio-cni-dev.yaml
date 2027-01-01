@@ -31,9 +31,60 @@ spec:
         global:
           hub: harbor-server.jianggan.cn/mirrored/release
           tag: 1.30.2
-        # 节点上已有主 CNI（Calico/Canal），istio-cni 以 chained 模式
-        # 向既有 *.conflist 追加配置，不接管 primary CNI。
-        # chained: true 即 chart 默认值，无需显式覆盖。
+        # 节点上已有主 CNI（Cilium 1.17.4），istio-cni 以 chained 模式
+        # 向既有 conflist 追加配置，不接管 primary CNI（chained: true 是 chart 默认值）。
+        #
+        # 关键：必须开启 istioOwnedCNIConfig。
+        # 默认 false 时 istio-cni 会去改写 Cilium 的 /etc/cni/net.d/05-cilium.conflist，
+        # 而 Cilium agent 会周期性重写该文件（write-cni-conf-when-ready），
+        # 两者对同一个文件互相覆盖，形成死循环：
+        #   Configuration has been reconciled multiple times in a short period
+        #   of time. This may be due to a conflicting component constantly reverting our work.
+        # 结果 conflist 里 istio-cni 链被清掉，readiness 探针恒为 503，DaemonSet 永远 0/10。
+        #
+        # 即使把 Cilium 改成 cni.exclusive=false 也不够 —— 那只影响 Cilium 是否允许
+        # 其他 CNI 共存，并不阻止它重写自己的配置文件，实测仍被覆盖。
+        #
+        # 开启后 istio-cni 改为维护独立文件 02-istio-cni.conflist：
+        #   - 文件名排序在 05-cilium.conflist 之前，kubelet 按字典序取第一个生效
+        #   - 但 istio 这个文件自身是 chained 片段，由 Cilium 主配置引用，
+        #     两边各管各的文件，不再争抢
+        istioOwnedCNIConfig: true
+        # 文件名必须排在 Cilium 的 05-cilium.conflist 之前。
+        #
+        # 踩过的两个坑（都有实测日志佐证）：
+        #
+        # 坑 1：用 10- 前缀（排在 05- 之后）
+        #   warn  CNI config file "" preempted by "/host/etc/cni/net.d/05-cilium.conflist"
+        #   info  CNI config file /host/etc/cni/net.d/10-istio-cni.conflist does not
+        #         exist. Waiting for file to be written...
+        #   istio-cni 发现 05-cilium 字典序更靠前，判定自己被"抢占"，
+        #   直接放弃写入并永久等待一个不会出现的文件，readiness 恒 503。
+        #
+        # 坑 2：只设 istioOwnedCNIConfig、不设 cniConfFileName
+        #   它仍去改写 05-cilium.conflist，和 Cilium agent 抢同一个文件，
+        #   两者每秒互相覆盖，形成死循环。
+        #
+        # 坑 3：即便改用 02- 前缀抢在 Cilium 之前，仍然失败。
+        #   02- 成为 kubelet 的主配置后，它引用 istio-cni 插件，而该插件依赖
+        #   /var/run/istio-cni/ 下的 socket；socket 由 agent 创建，agent 自己
+        #   又还没 ready，于是新建 Pod 全部卡 ContainerCreating：
+        #     nettest-04  0/1  ContainerCreating  <none>
+        #     ls: /var/run/istio-cni/: No such file or directory
+        #   实测已当场回滚，未造成业务影响。
+        #
+        # 由此确认形成循环依赖：
+        #   agent 就绪 → 需 readiness 通过 → 需 conflist 稳定 → istio 必须字典序第一
+        #   → 它成为主 CNI → 需 socket → 需 agent 就绪  （回到起点）
+        # istioOwnedCNIConfig 的本意是让主 CNI 引用 istio 的配置来打破这个环，
+        # 但 Cilium 只支持独占或改名，没有"引用外部 CNI 配置"的机制，此路不通。
+        #
+        # === 现状：本 Application 暂缓启用（2027-01-01）===
+        # 已从集群删除，syncPolicy.automated 置空以免误部署。
+        # 保留 chart 与注释供后续按新方案重启；细节见 sre-journey 的
+        # artifacts/milestones/j07-sidecar-injection-blocked-2027-01-01.md
+        istioOwnedCNIConfigFileName: 02-istio-cni.conflist
+        cniConfFileName: 02-istio-cni.conflist
         #
         # DaemonSet 自身资源：每节点常驻 1 个 Pod。
         # install-cni 仅做节点级配置写入 + repair 巡检，实测 idle 约 20m CPU / 40Mi 内存，
@@ -45,13 +96,13 @@ spec:
           limits:
             cpu: 200m
             memory: 128Mi
-    destination:
-      server: https://kubernetes.default.svc
-      namespace: istio-system
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: istio-system
+  # 暂缓启用：本 Application 当前未部署到集群。
+  # 重新启用前须先解决 Cilium 共存问题（见文件内注释与 J-07 分析文档），
+  # 并在隔离命名空间验证通过后再开 automated。
   syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
