@@ -290,3 +290,137 @@ kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"|"}{.me
 5. **ghcr.io 不可达是反复出现的坑**，任何 Pod 被重新调度到无镜像缓存的节点都会卡死。批量删 Pod 前应先确认目标节点有镜像。
 6. **节点间无 SSH 互信**，镜像分发必须经 harbor(200) 中转。
 7. **跨多层 SSH 传脚本用 base64**，嵌套引号拼内联命令极易失败。
+## 九、修复：把资源配置类 webhook 改为 Ignore（2027-01-01 已实施）
+
+第四节描述的死锁，**根因是 Kyverno 的 `failurePolicy: Fail` 让策略引擎成了集群的强依赖**。一旦 Kyverno 自身起不来（Cilium 429、镜像缺失、节点压力），整个集群的 Pod 生命周期操作全部被阻塞，形成无法自愈的闭环。
+
+### 修复方式
+
+使用 Kyverno 官方提供的启动开关 `--forceFailurePolicyIgnore=true`（Helm 值 `features.forceFailurePolicyIgnore.enabled`）。
+
+**不要手动 `kubectl patch` webhook** —— Kyverno 的 `autoUpdateWebhooks` 会把它改回去，且 API Server 在 webhook 不可达时会拒绝 patch 本身。
+
+```bash
+helm upgrade --install kyverno kyverno/kyverno -n kyverno --version 3.3.7 \
+  -f dev/platform/kyverno/helm/values-dev.yaml
+```
+
+### 修复后的 webhook 策略分布（这是设计正确的形态）
+
+| webhook | 管辖资源 | failurePolicy | 说明 |
+|---|---|---|---|
+| `kyverno-resource-validating-webhook-cfg` | pods, deployments, statefulsets, daemonsets, cronjobs, jobs | **Ignore** | 业务负载类，Kyverno 不可用时放行 |
+| `kyverno-policy-validating-webhook-cfg` | clusterpolicies, policies | Fail | 只影响策略对象，保留严格校验 |
+| `kyverno-exception-validating-webhook-cfg` | policyexceptions | Fail | 只影响豁免对象 |
+| `kyverno-global-context-validating-webhook-cfg` | globalcontextentries | Fail | 只影响全局上下文 |
+| `kyverno-verify-mutating-webhook-cfg` | （镜像校验监控） | **Ignore** | — |
+
+**核心点**：`forceFailurePolicyIgnore` 不是把所有 webhook 都改成 Ignore，而是把**会影响业务负载的**那个改成 `validate.kyverno.svc-ignore` + `Ignore`。管理策略对象的 webhook 保持 `Fail`，这样"策略写错"依然能被拦下，安全性没有丢失。
+
+```bash
+# 验证
+kubectl get validatingwebhookconfiguration kyverno-resource-validating-webhook-cfg \
+  -o jsonpath='{.webhooks[0].name} => fail={.webhooks[0].failurePolicy}{"\n"}'
+# 输出：validate.kyverno.svc-ignore => fail=Ignore
+```
+
+### 效果
+
+下次冷启动即便 Kyverno 起不来，Pod 的创建/删除也不会被阻塞，集群可以自行恢复到稳定状态，Kyverno 随后自行拉起。**从"必须人工介入的死锁"降级为"短暂缺少准入校验"**。
+
+---
+
+## 十、本次实施踩到的三个坑（备查）
+
+### 坑 1：`helm upgrade` 未锁版本，误升大版本
+
+第一次执行时没写 `--version`，Helm 从 repo 取了最新 chart `3.10.0`（appVersion `v1.20.0`），而集群原本是 `3.3.7` / `v1.13.4`。
+
+后果：新 Pod 镜像 `v1.20.0` 在离线环境节点上不存在 → `ImagePullBackOff`；同时 `--wait` 超时导致 release 标记 `failed`。
+
+**教训：内网离线环境升级必须显式锁 `--version`。**
+
+```bash
+# 正确
+helm upgrade kyverno kyverno/kyverno -n kyverno --version 3.3.7 -f values.yaml
+```
+
+### 坑 2：CRD `storedVersions` 卡住回滚
+
+v1.20.0 升级过程中改动了 `globalcontextentries.kyverno.io` 的 CRD 版本，之后任何操作（包括 `helm rollback`）都报：
+
+```
+CustomResourceDefinition.apiextensions.k8s.io "globalcontextentries.kyverno.io" is invalid:
+status.storedVersions[1]: Invalid value: "v2beta1": missing from spec.versions;
+v2beta1 was previously a storage version, and must remain in spec.versions
+until a storage migration ensures no data remains persisted in v2beta1
+```
+
+这是 Kubernetes 对 CRD 存储版本的保护机制，**不能强改 `status`**。
+
+确认该 CRD 下**无任何数据**（`kubectl get globalcontextentries.kyverno.io -A` 为空），且目标版本 `3.3.7` 的 chart 中**根本不含这个 CRD**（`helm show crds kyverno/kyverno --version 3.3.7 | grep -c globalcontextentries` → 0），说明它是升级失败后的遗留物。直接删除即可解锁：
+
+```bash
+kubectl delete crd globalcontextentries.kyverno.io
+```
+
+### 坑 3：`policyReportsCleanup` hook 镜像拉不到
+
+chart 3.3.7 新增 `kyverno-clean-reports` 这个 `post-upgrade` hook Job，镜像固定为 `bitnami/kubectl:1.30.2`。离线 Harbor 没有 `bitnami` 项目，拉取返回 `401 Unauthorized`，导致：
+
+- `helm upgrade --wait` 一直等到超时 → release 变 `failed`
+- 失败升级残留的 Job 会一直 `ImagePullBackOff`，成为"异常 Pod"
+
+而本集群只有 4 条 ClusterPolicy，report 量极小，这个清理 Job 没有实际价值。**在 values 中关闭它**：
+
+```yaml
+policyReportsCleanup:
+  enabled: false
+```
+
+若历史上已有残留 Job（`post-upgrade` hook 不会被后续成功的升级自动清掉），手动删除：
+
+```bash
+kubectl -n kyverno delete job kyverno-clean-reports --ignore-not-found
+```
+
+---
+
+## 十一、配置固化位置
+
+Kyverno 的 Helm values 已纳入版本管理：
+
+```
+cloudops-gitops/dev/platform/kyverno/helm/values-dev.yaml
+```
+
+重建命令：
+
+```bash
+helm repo add kyverno https://kyverno.github.io/kyverno/
+helm repo update
+helm upgrade --install kyverno kyverno/kyverno -n kyverno \
+  --version 3.3.7 \
+  -f dev/platform/kyverno/helm/values-dev.yaml
+```
+
+## 十二、最终验证结果（2027-01-01 08:05）
+
+```
+Helm release   kyverno  revision=7  STATUS=deployed  CHART=kyverno-3.3.7  v1.13.4
+forceFailurePolicyIgnore=true
+validate.kyverno.svc-ignore => fail=Ignore
+
+节点 Ready      10/10
+异常 Pod        0
+ClusterPolicy   4/4 Ready
+ArgoCD App      21/21 Synced + Healthy
+Longhorn        8 attached / healthy
+```
+
+### 补充经验（追加到第 8 节）
+
+8. **升级 Helm release 前先 `helm get values` 备份**，并用 `--dry-run=client | grep` 确认关键参数渲染正确，再真正执行。
+9. **离线环境升级必须锁 chart 版本**，否则 `helm repo update` 后默认取最新，可能跨大版本。
+10. **`helm rollback` 不是万能的**：CRD 存储版本变更后回滚会被 K8s 拒绝，需先处理 CRD 遗留状态。
+11. **`--wait` 会把任何 hook Job 失败放大成 release 失败**，遇到反复超时先查 hook Job 状态，而不是怀疑主负载。

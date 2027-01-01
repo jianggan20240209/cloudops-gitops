@@ -1,0 +1,81 @@
+# Kyverno Helm values (dev / lab cluster)
+#
+# 部署方式：Helm CLI 直接安装（不走 ArgoCD）
+#   helm upgrade --install kyverno kyverno/kyverno -n kyverno --version 3.3.7 \
+#     -f dev/platform/kyverno/helm/values-dev.yaml
+#
+# 变更记录参见 docs/k8s/pve-shutdown-autorecovery-kyverno-deadlock.md
+
+admissionController:
+  replicas: 2
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+backgroundController:
+  resources:
+    limits:
+      cpu: 300m
+      memory: 256Mi
+    requests:
+      cpu: 20m
+      memory: 64Mi
+
+reportsController:
+  resources:
+    limits:
+      cpu: 300m
+      memory: 256Mi
+    requests:
+      cpu: 20m
+      memory: 64Mi
+
+cleanupController:
+  enabled: false
+
+crds:
+  install: true
+  cleanup:
+    enabled: false
+  migration:
+    enabled: false
+
+features:
+  admissionReports:
+    enabled: true
+  backgroundScan:
+    enabled: true
+  policyExceptions:
+    enabled: true
+  # 关键：把所有"业务负载类"校验 webhook 的 failurePolicy 强制设为 Ignore。
+  #
+  # 不做这件事的后果（2027-01-01 实际发生）：
+  #   冷启动时 Cilium 因 CNI 沙箱创建被限流返回 429，
+  #   kyverno-svc 的 endpoints 一直为空，
+  #   而 validate.kyverno.svc-fail 是 failurePolicy=Fail，
+  #   于是 API Server 拒绝所有 Pod 的创建/删除 → 全集群死锁，无法自愈。
+  #
+  # 开启后 Kyverno 会把资源类 webhook 渲染成 validate.kyverno.svc-ignore（failurePolicy=Ignore），
+  # 即"Kyverno 不可用时就放行"，牺牲短暂校验换取集群可自恢复性。
+  # 策略自身的准入失败（策略写错）仍然按各 policy 的 failureAction 处理，不受此项影响。
+  forceFailurePolicyIgnore:
+    enabled: true
+
+global:
+  # Harbor 镜像仓库（离线环境，所有镜像经 harbor-server 中转）
+  image:
+    registry: harbor-server.jianggan.cn
+
+# chart 3.3.7 新增的 post-upgrade hook Job，用 bitnami/kubectl:1.30.2 清理旧 policy reports。
+# 离线环境 Harbor 无 bitnami 项目，该镜像永远拉不到，会导致 helm upgrade --wait 超时并卡住 release。
+# 本集群只有 4 条 ClusterPolicy，report 量极小，无需清理，直接关闭。
+policyReportsCleanup:
+  enabled: false
+
+# chart 对 v1 ClusterPolicy 的迁移确认（CEL 策略未启用时仍走传统 ClusterPolicy，策略照常生效）
+upgrade:
+  acknowledgeLegacyPoliciesNotEnforced: true
