@@ -89,8 +89,9 @@ falco:
   json_output: true
   http_output:
     enabled: false
-  # 只保留 notice 及以上，降低日志噪音
-  priority: notice
+  # 只保留 warning 及以上，过滤掉 notice 级噪音
+  # （notice 主要是内置的 "Contact K8S API Server From Container"，占比约 16%）
+  priority: warning
   rules_files:
     - /etc/falco/falco_rules.yaml
     - /etc/falco/falco_rules.local.yaml
@@ -148,7 +149,21 @@ affinity:
 # 当前已给 7 个可调度节点全部打标，覆盖完整（desired=7 ready=7）。
 # 若将来想彻底移除 required 约束，可删除 DaemonSet 让其重建。
 
-# ── 自定义规则（保留 day68 的三条）──────────────────────────────────────────
+# ── 自定义规则 ──────────────────────────────────────────────────────────────
+#
+# 关于系统组件豁免（2027-01-01 实测加入）：
+#   规则上线后实测 5 分钟内 70 条告警中 69 条来自 longhorn-system，
+#   1 条来自 monitoring。原因是 Longhorn 的 engine / instance-manager
+#   以 privileged 容器运行，且高频执行 `sh -c`（健康检查、版本探测等），
+#   导致 "Privileged Container Started" 和 "Unexpected Shell" 被反复触发。
+#   这些是已知的、预期内的系统行为，不属于需要告警的安全事件。
+#
+#   处理方式用 Falco 原生 exceptions 机制（结构清晰，优于把条件塞进 condition）：
+#     - 按命名空间豁免系统组件（longhorn-system / kube-system 等）
+#     - 按镜像仓库豁免 Longhorn 自身组件
+#
+#   ⚠️ 豁免仅针对 "系统运维噪音"，业务命名空间（cloudops-dev 等）不受影响，
+#      业务容器里的 shell 与特权容器仍会正常告警。
 customRules:
   cloudops-lab.yaml: |-
     - rule: CloudOps Unexpected Shell in Container
@@ -157,10 +172,36 @@ customRules:
         spawned_process and container and
         proc.name in (bash, sh, zsh, ash)
       output: >
-        Shell in container (user=%user.name container=%container.name
+        Shell in container (user=%user.name ns=%k8s.ns.name container=%container.name
         image=%container.image.repository cmdline=%proc.cmdline)
       priority: WARNING
       tags: [cloudops, day68, shell]
+      exceptions:
+        - name: system-namespaces
+          fields: [k8s.ns.name]
+          values:
+            - [longhorn-system]
+            - [kube-system]
+            - [kube-node-lease]
+            - [kube-public]
+            - [calico-system]
+            - [cilium]
+            - [metallb-system]
+            - [cert-manager]
+            - [cattle-system]
+            - [velero]
+            - [s3-gateway]
+        - name: longhorn-images
+          fields: [container.image.repository]
+          values:
+            - [docker.io/rancher/mirrored-longhornio-longhorn-engine]
+            - [docker.io/rancher/mirrored-longhornio-longhorn-instance-manager]
+            - [docker.io/rancher/mirrored-longhornio-longhorn-manager]
+            - [docker.io/rancher/mirrored-longhornio-csi-attacher]
+            - [docker.io/rancher/mirrored-longhornio-csi-provisioner]
+            - [docker.io/rancher/mirrored-longhornio-csi-resizer]
+            - [docker.io/rancher/mirrored-longhornio-csi-snapshotter]
+            - [docker.io/rancher/mirrored-longhornio-longhorn-ui]
 
     # 注：0.45.x 已移除 container_started 宏（0.39 时代存在）。
     # 改用 container.privileged=true 配合 spawned_process 检测。
@@ -168,17 +209,42 @@ customRules:
       desc: Privileged container started
       condition: >
         spawned_process and container and container.privileged=true
-      output: Privileged container started (image=%container.image.repository name=%container.name cmdline=%proc.cmdline)
+      output: Privileged container started (ns=%k8s.ns.name image=%container.image.repository name=%container.name cmdline=%proc.cmdline)
       priority: WARNING
       tags: [cloudops, day68, privileged]
+      exceptions:
+        - name: system-privileged-images
+          fields: [container.image.repository]
+          values:
+            - [docker.io/rancher/mirrored-longhornio-longhorn-engine]
+            - [docker.io/rancher/mirrored-longhornio-longhorn-instance-manager]
+            - [docker.io/rancher/mirrored-longhornio-longhorn-manager]
+            - [docker.io/rancher/mirrored-longhornio-longhorn-ui]
+            - [quay.io/prometheus-operator/prometheus-config-reloader]
 
     - rule: CloudOps Write under etc
       desc: Unexpected write under /etc in container
       condition: >
         open_write and container and fd.name startswith /etc
-      output: Write under /etc (file=%fd.name container=%container.name)
+      output: Write under /etc (file=%fd.name ns=%k8s.ns.name container=%container.name)
       priority: WARNING
       tags: [cloudops, day68, sensitive]
+      exceptions:
+        - name: system-namespaces-write
+          fields: [k8s.ns.name]
+          values:
+            - [longhorn-system]
+            - [kube-system]
+            - [calico-system]
+            - [cilium]
+            - [cert-manager]
+            - [cattle-system]
+        - name: config-reloader-images
+          fields: [container.image.repository]
+          values:
+            - [quay.io/prometheus-operator/prometheus-config-reloader]
+            - [docker.io/rancher/mirrored-longhornio-longhorn-engine]
+            - [docker.io/rancher/mirrored-longhornio-longhorn-instance-manager]
 
 # ────────────────────────────────────────────────────────────────────────────
 # 排障与回退
