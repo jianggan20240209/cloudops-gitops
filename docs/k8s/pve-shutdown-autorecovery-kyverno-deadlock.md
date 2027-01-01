@@ -71,10 +71,13 @@ Restore on AC Power Loss = Power On
 
 ## 三、关机脚本
 
-`/root/pve-shutdown-maintenance.sh`（实际只支持 3 种模式）
+`/root/pve-shutdown-maintenance.sh`（支持 4 种调用方式，已纳入 Git：`dev/platform/pve/scripts/`）
 
 ```bash
-# 完整流程：关 VM -> 改 storage CPU -> 确认后关物理机
+# 一键无人值守：按顺序关完 VM 并直接关物理机（推荐，无需任何交互）
+bash /root/pve-shutdown-maintenance.sh --yes
+
+# 完整流程但保留最后一道交互确认
 bash /root/pve-shutdown-maintenance.sh
 
 # 只关 VM，不关物理机
@@ -84,18 +87,28 @@ bash /root/pve-shutdown-maintenance.sh --no-poweroff
 bash /root/pve-shutdown-maintenance.sh --dry-run
 ```
 
+参数可组合，例如 `--dry-run --yes` 就是在无人值守模式下预演一遍。
+
 ⚠️ **脚本不存在 `--shutdown-only` 参数**（本行此前写错过，2027-01-01 实测纠正）。
-传进去只会打印 `未知参数: --shutdown-only` 然后退出，**一台 VM 都不会关**，
-且退出码仍是 0，脚本链里不会报错——深夜照做极易误判为已执行。
+传进去只会打印 `未知参数: --shutdown-only` 然后退出，**一台 VM 都不会关**。
 
-日常只想关机、不动 CPU 配置，用 `--no-poweroff`（它同时做"关 VM"和"改 CPU"两步，
-但 CPU 已是 `host` 时改动无副作用，见下），或直接 `--dry-run` 先看清楚再决定。
+### `--yes` 与交互的行为约定（2027-01-01 改造）
 
-脚本流程：备份配置 → 关 compute → 关 storage → 关 master（倒序）→ **闸门校验全部 stopped** → 改 CPU → 最终校验 → 确认后 poweroff。
+| 场景 | 行为 |
+|---|---|
+| 带 `--yes` | 跳过确认，一条命令关到底，适合深夜/无人值守 |
+| 不带 `--yes` + 终端有 tty | 打印开机顺序，等输入 `yes`，输其他则只关 VM 不关物理机 |
+| 不带 `--yes` + **无 tty**（cron / `ssh` 无 `-t` / 管道） | **直接中止并 exit 1**，提示补 `--yes` |
+
+最后一条是刻意设计的：改造前若在无 tty 环境跑，`read` 会立即读到 EOF，
+走进"已取消关机"分支，留下「VM 全停、物理机还开着」的半完成状态且退出码为 0，
+事后很难判断到底关到哪一步。现在改成明确报错。
+
+脚本流程：备份配置 → 关 compute → 关 storage → 关 master（倒序）→ **闸门校验全部 stopped** → 改 CPU → 最终校验 → poweroff。
 
 日志：`/root/maintenance-<时间戳>.log`
 
-**CPU 直通是持久化配置**（写在 `/etc/pve/qemu-server/<id>.conf` 的 `cpu: host`），改一次永久生效，日常关机用 `--no-poweroff` 即可，不需要重复设置。
+**CPU 直通是持久化配置**（写在 `/etc/pve/qemu-server/<id>.conf` 的 `cpu: host`），改一次永久生效，日常关机不需要重复设置。
 
 ## 四、本次故障：Kyverno webhook 死锁
 
