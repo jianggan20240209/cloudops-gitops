@@ -71,21 +71,25 @@ Restore on AC Power Loss = Power On
 
 ## 三、关机脚本
 
-`/root/pve-shutdown-maintenance.sh`（带 4 种模式）
+`/root/pve-shutdown-maintenance.sh`（实际只支持 3 种模式）
 
 ```bash
-# 日常关机（推荐，跳过 CPU 阶段）
-bash /root/pve-shutdown-maintenance.sh --shutdown-only
+# 完整流程：关 VM -> 改 storage CPU -> 确认后关物理机
+bash /root/pve-shutdown-maintenance.sh
 
 # 只关 VM，不关物理机
 bash /root/pve-shutdown-maintenance.sh --no-poweroff
 
-# 预览
+# 预览（不改任何东西）
 bash /root/pve-shutdown-maintenance.sh --dry-run
-
-# 一次性维护（含 CPU 直通，已在 2026-12-30 用过）
-bash /root/pve-shutdown-maintenance.sh
 ```
+
+⚠️ **脚本不存在 `--shutdown-only` 参数**（本行此前写错过，2027-01-01 实测纠正）。
+传进去只会打印 `未知参数: --shutdown-only` 然后退出，**一台 VM 都不会关**，
+且退出码仍是 0，脚本链里不会报错——深夜照做极易误判为已执行。
+
+日常只想关机、不动 CPU 配置，用 `--no-poweroff`（它同时做"关 VM"和"改 CPU"两步，
+但 CPU 已是 `host` 时改动无副作用，见下），或直接 `--dry-run` 先看清楚再决定。
 
 脚本流程：备份配置 → 关 compute → 关 storage → 关 master（倒序）→ **闸门校验全部 stopped** → 改 CPU → 最终校验 → 确认后 poweroff。
 
@@ -283,7 +287,7 @@ kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"|"}{.me
 
 ## 八、经验总结
 
-1. **CPU 直通改一次就够**，配置持久化在 `/etc/pve/qemu-server/<id>.conf`，日常关机用 `--shutdown-only` 模式。
+1. **CPU 直通改一次就够**，配置持久化在 `/etc/pve/qemu-server/<id>.conf`；日常关机用 `--no-poweroff`（脚本无 `--shutdown-only`，见第三节）。
 2. **启动顺序是分 3 批并行**，不是 10 台串行，但已足够避免 storage 未就绪就被 compute 抢挂卷。
 3. **BIOS 来电自启是自动恢复的前提**，否则 `pve-guests.service` 没机会运行。
 4. **Kyverno webhook `Fail` + Cilium 429 会形成死锁**，此时不要强改 webhook，先确认 Cilium 是否在恢复中。Cilium 的 429 是瞬时压力，通常几分钟自愈。
