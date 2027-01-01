@@ -127,14 +127,26 @@ tolerations:
 
 # 所有节点已完成 CPU 直通且支持 x86-64-v2，不再需要硬收窄。
 # 仅保留软性偏好：尽量避开 master（master 本身已 SchedulingDisabled）。
+#
+# 注意：使用 control-plane 键名（node-role.kubernetes.io/master 已废弃，
+# kubectl 会报 "is use node-role.kubernetes.io/control-plane instead"）。
 affinity:
   nodeAffinity:
     preferredDuringSchedulingIgnoredDuringExecution:
       - weight: 100
         preference:
           matchExpressions:
-            - key: node-role.kubernetes.io/master
+            - key: node-role.kubernetes.io/control-plane
               operator: DoesNotExist
+
+# 节点标签要求：所有可调度节点需打上此标签
+#   kubectl label node <node> falco.jianggan.cn/compatible=true --overwrite
+#
+# 历史包袱说明：集群里 DaemonSet 仍带着旧 values 留下的
+# requiredDuringSchedulingIgnoredDuringExecution（匹配该标签），
+# 因为 Helm server-side apply 不会删除模板已不再渲染的字段。
+# 当前已给 7 个可调度节点全部打标，覆盖完整（desired=7 ready=7）。
+# 若将来想彻底移除 required 约束，可删除 DaemonSet 让其重建。
 
 # ── 自定义规则（保留 day68 的三条）──────────────────────────────────────────
 customRules:
