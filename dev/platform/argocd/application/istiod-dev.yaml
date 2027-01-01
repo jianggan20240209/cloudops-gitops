@@ -20,13 +20,23 @@ spec:
           hub: harbor-server.jianggan.cn/mirrored/release
           tag: 1.30.2
           proxy:
+            # 注入模板第 154/421 行（istio-init 与 istio-proxy）共用 template "resources"，
+            # 都取 global.proxy.resources，改这一处即同时生效。
+            #
+            # sidecar 内存 limit 从 512Mi 下调到 256Mi：
+            #   实测 idle 内存 44~96Mi（中位 78Mi），256Mi 有 3 倍余量。
+            #   原 512Mi 是 request(128Mi) 的 4 倍，59 个 sidecar 叠加后
+            #   可突发上限达 30.2GiB，冷启动或流量突增时可能瞬时打爆节点内存，
+            #   而 OOMKiller 会优先杀内存占用最高的进程（通常是业务容器，不是 sidecar）。
+            #   CPU limit 保持 500m 不动：实测 idle 仅 2~56m，且 CPU 是压缩型资源，
+            #   超限只会被限流、不会 OOM。
             resources:
               requests:
                 cpu: 50m
                 memory: 128Mi
               limits:
                 cpu: 500m
-                memory: 512Mi
+                memory: 256Mi
         # chart 默认给 pilot 500m/2Gi 的 requests，比 limit 还大，apply 会被 API Server 拒绝。
         # 这里显式对齐现网实跑值（requests 20m/128Mi，limits 300m/512Mi）。
         resources:
