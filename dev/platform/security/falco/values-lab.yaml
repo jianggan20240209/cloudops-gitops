@@ -1,82 +1,102 @@
-# Falco lab values — Day 68 / 修订 2026-12-28
+# Falco lab values — 修订 2027-01-01（升级到 0.45.2 / chart 9.2.2）
 #
-# 安装：
-#   helm upgrade --install falco falcosecurity/falco -n falco --create-namespace -f values-lab.yaml
+# 安装/升级：
+#   helm upgrade --install falco falcosecurity/falco -n falco --version 9.2.2 -f values-lab.yaml
 #
-# ⚠️ 2026-12-28 重要修订（本实验室硬件限制）
+# ────────────────────────────────────────────────────────────────────────────
+# 本次修订背景
+# ────────────────────────────────────────────────────────────────────────────
 #
-#   1) CPU 限制：实验室 PVE 虚拟机 CPU 类型为 `Common KVM processor`，
-#      缺少 ssse3 / sse4_1 / sse4_2 / popcnt 等 x86-64-v2 指令集。
-#      → falco 0.40.0 起改用 Wolfi 基础镜像，glibc 要求 x86-64-v2，
-#        在 `Common KVM processor` 上直接 `Fatal glibc error: CPU does not support x86-64-v2`。
-#      → **本实验室必须锁定 0.39.2（Debian bookworm / glibc 2.36）**，不可贸然升级。
+# 历史状态（2026-12-28 记录，长期 CrashLoopBackOff 100 次）：
+#   · 锁定 0.39.2 —— 因为 0.40.0+ 换 Wolfi 基础镜像，glibc 要求 x86-64-v2，
+#     而当时 PVE 虚机 CPU 类型是 `Common KVM processor`，缺 ssse3/sse4_1/sse4_2/popcnt，
+#     报 `Fatal glibc error: CPU does not support x86-64-v2`。
+#   · 0.39.2 的 modern_ebpf 探针在 kernel 6.8.0-155 上被 eBPF verifier 拒绝：
+#       R5 invalid mem access 'scalar'
+#       libbpf: prog 'signal_deliver': failed to load: -13
+#       Error: Initialization issues during scap_init
+#     根因是 `signal_deliver` 里 siginfo 字段访问在 r2 被 `<<32 >>32` 截断后
+#     推导为全范围，再用于指针偏移，verifier 判定标量当指针用。
+#     `-13` 是 libbpf 透出的 EACCES，不是权限问题。
+#   · 当时 DaemonSet 被 nodeAffinity 收窄到唯一一个节点（恰好是会失败的那个），
+#     结果 1/1 副本持续 CrashLoopBackOff。
 #
-#   2) 内核限制：0.39.2 的 modern_ebpf 探针在 kernel 6.8.0-155 上**无法加载**
-#      （历史记录里写的是「用户态 segfault」，该描述不准确，已更正）。
+# 现在的状态（2027-01-01）：
+#   · 10/10 节点已完成 PVE CPU 直通（cpu: host），CPU 为 Xeon E5-2673 v4。
+#   · 实测全部节点 x86-64-v2 指令集齐备（sse4_2 / ssse3 / popcnt / cx16）。
+#     → 0.40.0+ 的 Wolfi 镜像限制**已解除**。
+#   · Harbor 已有 falco/falcoctl/falco-driver-loader 全套 0.45.2 镜像。
 #
-#      ⚠️ 2026-12-28 实测确认的真实原因：eBPF verifier 拒绝加载 `signal_deliver` 程序。
-#      用独立测试 Pod（`--privileged`）抓到的 verifier 原始输出：
-#
-#        ; if(sig >= SIGRTMIN && sig <= SIGRTMAX) {
-#        195: (25) if r2 > 0x21 goto pc-73
-#        120: (61) r8 = *(u32 *)(r5 +0)
-#        R5 invalid mem access 'scalar'
-#        -- END PROG LOAD LOG --
-#        libbpf: prog 'signal_deliver': failed to load: -13
-#        libbpf: failed to load BPF skeleton 'bpf_probe': -13
-#        libpman: failed to load BPF object (errno: 13 | message: Permission denied)
-#        Error: Initialization issues during scap_init
-#
-#      → 失败点在 siginfo 字段访问：r2 经 `<<32 >>32` 截断后被推导为全范围
-#        (smax=umax=0xffffffff)，再用于指针偏移，verifier 判定 `R5 invalid mem access 'scalar'`。
-#      → **`-13` 是 libbpf 透出的 verifier `EACCES`，不是「权限不足」**。
-#        排查时务必看 `-- END PROG LOAD LOG --` 上方那段，而不是只看 errno 13。
-#      → 6.8.0-155 的 verifier 比 147 严格，这解释了「换回 147 就好」的现象。
-#
-#      已排除的非原因（2026-12-28 逐个验证）：
-#        · kernel.perf_event_paranoid=4（7 个 node 一致，但与 verifier 拒绝无关）
-#        · BTF 缺失（实际存在，CONFIG_DEBUG_INFO_BTF=y，符合 modern_ebpf 前提）
-#        · 容器权限（已是 privileged，Kyverno 未拦）
-#        · unprivileged_bpf_disabled=1（对 privileged 容器无影响）
-#
-#      三种驱动也实测过，全部不可用：
-#        · kmod   → 容器内无编译器，driver-loader 未启用，报 `error opening device /host/dev/falco0`
-#        · ebpf   → 预编译探针未随镜像提供，报 `can't open BPF probe '/root/.falco/falco-bpf.o'`
-#        · modern_ebpf → 上述 verifier 拒绝
-#
-#      → 根治方案见 docs（升级 PVE CPU 类型为 host 直通，或锁定 0.39.2 并回退内核）。
-#
-#      ⚠️ 2026-12-28 现场核对：**全部 10 个节点的内核都是 6.8.0-155**，
-#         已经没有 147 的节点了。本文件的 nodeAffinity 只匹配
-#         `falco.jianggan.cn/compatible=true`，而该标签只打在 `k8s-storage-node-02` 上，
-#         于是 DaemonSet 被收窄到「唯一一个节点」，恰好也是「唯一会失败的那个节点」，
-#         结果是 1/1 副本持续 CrashLoopBackOff，而非注释原先期望的「跑到能用的节点上」。
-#         这一矛盾待与 PVE CPU 直通方案一并处理，见 §11.5 of
-#         sre-journey/artifacts/milestones/gap-closure-status-2026-12-22.md
-#
-#   3) 若后续 PVE 把 CPU 类型改为 `host`，节点将暴露完整 x86-64-v2 指令集，
-#      届时可整体升级到 0.45.x，并删除 nodeAffinity 收窄。
+# 因此本次升级到 0.45.2，并解决以下适配问题：
+#   1) 删除 nodeAffinity 硬收窄 —— 所有节点现已具备运行条件
+#   2) 镜像全部指向 Harbor（原 registry 是 docker.io，离线环境拉不到，
+#      且被本集群 Kyverno 的 restrict-image-registries 策略拦截）
+#   3) 为 chart 9.x 新增的 falcoctl / driver-loader 容器补齐
+#      resources 与 readinessProbe（否则被 require-resources / require-probes 拦截）
+#   4) 关闭 falcoctl 的 artifact install/follow —— 它们要从外网
+#      falcosecurity.github.io 拉 rulesfile index，离线环境不可达
+# ────────────────────────────────────────────────────────────────────────────
+
 namespace: falco
 
+# ── 镜像：全部走 Harbor ──────────────────────────────────────────────────────
+image:
+  registry: harbor-server.jianggan.cn
+  repository: library/falco
+  tag: 0.45.2
+  pullPolicy: IfNotPresent
+
+falcoctl:
+  image:
+    registry: harbor-server.jianggan.cn
+    repository: library/falcoctl
+    tag: "0.14.3"
+    pullPolicy: IfNotPresent
+  artifact:
+    # 离线环境无法访问 falcosecurity.github.io 的 index，
+    # 且规则已通过 customRules 内置，无需 falcoctl 下载
+    install:
+      enabled: false
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {cpu: 100m, memory: 128Mi}
+    follow:
+      enabled: false
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {cpu: 100m, memory: 128Mi}
+
+# ── 驱动 ────────────────────────────────────────────────────────────────────
 driver:
   enabled: true
-  kind: modern_ebpf
+  # auto = 优先 kmod（节点有 kernel headers + /lib/modules 挂载），
+  #        不可用时回落 modern_ebpf
+  kind: auto
+  loader:
+    enabled: true
+    initContainer:
+      image:
+        registry: harbor-server.jianggan.cn
+        repository: library/falco-driver-loader
+        tag: "0.45.2"
+        pullPolicy: IfNotPresent
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {cpu: 200m, memory: 256Mi}
 
-# 见上方说明 1)：Wolfi 基础镜像在 Common KVM processor 上起不来
-image:
-  tag: 0.39.2
-
+# ── Falco 主配置 ────────────────────────────────────────────────────────────
 falco:
   json_output: true
   http_output:
     enabled: false
-  grpc:
-    enabled: false
+  # 只保留 notice 及以上，降低日志噪音
+  priority: notice
   rules_files:
     - /etc/falco/falco_rules.yaml
     - /etc/falco/falco_rules.local.yaml
     - /etc/falco/rules.d
 
+# ── 资源与探针（Kyverno require-resources / require-probes 要求）────────────
 resources:
   requests:
     cpu: 50m
@@ -85,20 +105,38 @@ resources:
     cpu: 500m
     memory: 512Mi
 
+# chart 默认已给主容器 readinessProbe；显式声明以防 chart 变更
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: 8765
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  failureThreshold: 3
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: 8765
+  initialDelaySeconds: 30
+  periodSeconds: 15
+  failureThreshold: 3
+
 tolerations:
   - operator: Exists
 
-# 见上方说明 2)：只调度到已验证可运行 modern_ebpf 的节点
-# 打标签：kubectl label node <node> falco.jianggan.cn/compatible=true
+# 所有节点已完成 CPU 直通且支持 x86-64-v2，不再需要硬收窄。
+# 仅保留软性偏好：尽量避开 master（master 本身已 SchedulingDisabled）。
 affinity:
   nodeAffinity:
-    requiredDuringSchedulingIgnoredDuringExecution:
-      nodeSelectorTerms:
-        - matchExpressions:
-            - key: falco.jianggan.cn/compatible
-              operator: In
-              values: ["true"]
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/master
+              operator: DoesNotExist
 
+# ── 自定义规则（保留 day68 的三条）──────────────────────────────────────────
 customRules:
   cloudops-lab.yaml: |-
     - rule: CloudOps Unexpected Shell in Container
@@ -112,9 +150,34 @@ customRules:
       priority: WARNING
       tags: [cloudops, day68, shell]
 
+    # 注：0.45.x 已移除 container_started 宏（0.39 时代存在）。
+    # 改用 container.privileged=true 配合 spawned_process 检测。
     - rule: CloudOps Privileged Container Started
       desc: Privileged container started
-      condition: container_started and container.privileged=true
-      output: Privileged container started (image=%container.image.repository name=%container.name)
+      condition: >
+        spawned_process and container and container.privileged=true
+      output: Privileged container started (image=%container.image.repository name=%container.name cmdline=%proc.cmdline)
       priority: WARNING
       tags: [cloudops, day68, privileged]
+
+    - rule: CloudOps Write under etc
+      desc: Unexpected write under /etc in container
+      condition: >
+        open_write and container and fd.name startswith /etc
+      output: Write under /etc (file=%fd.name container=%container.name)
+      priority: WARNING
+      tags: [cloudops, day68, sensitive]
+
+# ────────────────────────────────────────────────────────────────────────────
+# 排障与回退
+# ────────────────────────────────────────────────────────────────────────────
+#
+# 若 modern_ebpf/kmod 都失败，看日志确认 verifier 是否仍拒绝：
+#   kubectl -n falco logs -l app.kubernetes.io/name=falco -c falco --tail=50
+#
+# 切强制 kmod：
+#   helm upgrade falco falcosecurity/falco -n falco --version 9.2.2 \
+#     -f values-lab.yaml --set driver.kind=kmod
+#
+# 回退到 0.39.2（旧 chart）：
+#   helm rollback falco -n falco
