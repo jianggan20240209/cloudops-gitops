@@ -6,7 +6,7 @@ app:
   serviceName: cloudops-aiops
   servicePort: 80
   ingressPath: /api/v1/aiops
-  imageTag: main-3
+  imageTag: main-4
   replicas: 1
 
 service:
@@ -43,6 +43,24 @@ upstream:
   enabled: true
   observe: http://cloudops-observe.cloudops-dev.svc.cluster.local
   cicd: http://cloudops-cicd.cloudops-dev.svc.cluster.local
+
+# LLM 接入（AI 助手）。
+# 只依赖 OpenAI Chat Completions 兼容协议，换供应商改 baseURL/model 即可。
+# 注意：api-key 通过 Secret 注入，绝对不能写在这个文件里（会进 git）。
+#   kubectl -n cloudops-dev create secret generic cloudops-aiops-llm \
+#     --from-literal=api-key='<YOUR_KEY>'
+# 不配 Secret 时服务自动降级为纯本地 RAG，不会启动失败。
+llm:
+  enabled: true
+  baseURL: https://llm-yrl6i34pe9u3dh60.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1
+  model: deepseek-v4.1-flash-1017
+  timeoutSeconds: 60
+  maxTokens: 1024
+  temperature: 0.3
+  diagnoseMaxTokens: 2560
+  apiKeySecret:
+    name: cloudops-aiops-llm
+    key: api-key
 
 hpa:
   enabled: false

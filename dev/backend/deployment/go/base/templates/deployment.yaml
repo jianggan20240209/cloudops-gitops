@@ -175,6 +175,29 @@ spec:
             - name: WORKER_CONCURRENCY
               value: {{ .Values.worker.concurrency | quote }}
 {{- end }}
+{{- if and .Values.llm .Values.llm.enabled }}
+            # LLM 接入配置。密钥只从 Secret 注入，禁止写进 values/values-*.yaml。
+            # 只有 cloudops-aiops 会设置 llm.enabled，其他 Go 服务不受影响。
+            - name: LLM_BASE_URL
+              value: {{ .Values.llm.baseURL | quote }}
+            - name: LLM_MODEL
+              value: {{ .Values.llm.model | quote }}
+            - name: LLM_TIMEOUT_SECONDS
+              value: {{ .Values.llm.timeoutSeconds | default 60 | quote }}
+            - name: LLM_MAX_TOKENS
+              value: {{ .Values.llm.maxTokens | default 1024 | quote }}
+            - name: LLM_TEMPERATURE
+              value: {{ .Values.llm.temperature | default 0.3 | quote }}
+            - name: LLM_DIAGNOSE_MAX_TOKENS
+              value: {{ .Values.llm.diagnoseMaxTokens | default 2560 | quote }}
+{{- if .Values.llm.apiKeySecret }}
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.llm.apiKeySecret.name }}
+                  key: {{ .Values.llm.apiKeySecret.key | default "api-key" }}
+{{- end }}
+{{- end }}
 {{- if and .Values.otel .Values.otel.enabled }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.endpoint | quote }}
